@@ -38,7 +38,7 @@ import {
   createModelCapabilities,
   formatCodexModelName,
 } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { resolveSpawnCommand, resolveWindowsCodexRuntime } from "@t3tools/shared/shell";
 import { codexAppServerArgs, resolveCodexLaunchArgs } from "./codexLaunchArgs.ts";
 import {
   buildServerProvider,
@@ -972,6 +972,7 @@ const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 function accountProbeStatus(
   { account, rateLimits }: CodexAppServerProviderSnapshot,
   codexHome: string | undefined,
+  loginCommand = "codex login",
 ): {
   readonly status: Exclude<ServerProviderState, "disabled">;
   readonly auth: ServerProvider["auth"];
@@ -1001,8 +1002,8 @@ function accountProbeStatus(
       status: "error",
       auth: { status: "unauthenticated" },
       message: codexHome
-        ? `Codex CLI is not authenticated. Run \`codex login\` with CODEX_HOME set to ${quotePath(codexHome)} and try again.`
-        : "Codex CLI is not authenticated. Run `codex login` and try again.",
+        ? `Codex CLI is not authenticated. Run \`${loginCommand}\` with CODEX_HOME set to ${quotePath(codexHome)} and try again.`
+        : `Codex CLI is not authenticated. Run \`${loginCommand}\` and try again.`,
     };
   }
 
@@ -1057,9 +1058,14 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     CODEX_AUTH_PROBE_TIMEOUT_MS,
     resolvedEnvironment,
   );
+  const runtimeExecutable =
+    codexSettings.setupMode === "existing"
+      ? yield* resolveWindowsCodexRuntime(codexSettings.binaryPath, resolvedEnvironment)
+      : undefined;
+  const binaryPath = runtimeExecutable?.path ?? codexSettings.binaryPath;
   const probeResult = yield* probe({
     probeTimeoutMs,
-    binaryPath: codexSettings.binaryPath,
+    binaryPath,
     homePath: codexSettings.homePath,
     launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
     cwd: process.cwd(),
@@ -1077,7 +1083,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     const installed = !isCodexAppServerSpawnError(error);
     const version = installed
       ? yield* probeCodexCliVersion({
-          binaryPath: codexSettings.binaryPath,
+          binaryPath,
           homePath: codexSettings.homePath,
           cwd: process.cwd(),
           environment: resolvedEnvironment,
@@ -1092,12 +1098,13 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       probe: {
         installed,
         version,
+        runtimeExecutable,
         status: "error",
         auth: { status: "unknown" },
         message: installed
           ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
-            (codexSettings.binaryPath === "codex"
+          : `Could not start Codex CLI (\`${binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+            (runtimeExecutable === undefined && codexSettings.binaryPath === "codex"
               ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
               : " Make sure the configured executable exists and can be run."),
       },
@@ -1114,6 +1121,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       probe: {
         installed: true,
         version: null,
+        runtimeExecutable,
         status: "error",
         auth: { status: "unknown" },
         message: "Timed out while checking Codex app-server provider status.",
@@ -1128,6 +1136,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         snapshot,
         codexSettings.homePath
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
+          : undefined,
+        runtimeExecutable
+          ? `& '${runtimeExecutable.path.replace(/['\u2018-\u201b]/gu, "$&$&")}' login`
           : undefined,
       );
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
@@ -1175,6 +1186,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
+      runtimeExecutable,
       status: snapshot.models === undefined ? "warning" : accountStatus.status,
       auth: snapshot.endpoint
         ? { ...accountStatus.auth, endpoint: snapshot.endpoint }

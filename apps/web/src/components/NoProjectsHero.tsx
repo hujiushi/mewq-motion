@@ -1,6 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
+import { ClapperboardIcon, MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -31,17 +32,29 @@ export function NoProjectsHero() {
           <div className="w-full max-w-lg px-8 py-12">
             <EmptyHeader className="max-w-none">
               <EmptyTitle>
-                <T>What should we work on?</T>
+                <T>Start your first animation</T>
               </EmptyTitle>
               <EmptyDescription>
                 {scratchTargetEnvironmentId === null
-                  ? gt("Add a project to start your first thread.")
-                  : gt("Add a project, or start without one.")}
+                  ? gt("Open a local folder for your animation project.")
+                  : gt("Open a local folder or start a temporary creation.")}
               </EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
-                <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <Button
+                  size="sm"
+                  variant="motion"
+                  render={<Link to="/motion/$section" params={{ section: "start" }} />}
+                >
+                  <ClapperboardIcon />
+                  <T>Choose a video template</T>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openCommandPalette({ open: "add-project" })}
+                >
                   <PlusIcon className="size-4" />
-                  <T>Add project</T>
+                  <T>Open local folder</T>
                 </Button>
                 {scratchTargetEnvironmentId === null ? null : (
                   <Button

@@ -3,6 +3,8 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -16,6 +18,7 @@ import {
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
+import { MotionTimelineCommand } from "./motionTimeline.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -26,6 +29,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  [WS_METHODS.motionTimeline]: AuthFilesystemWriteScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
@@ -111,11 +115,37 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodeMotionTimeline = Schema.decodeUnknownSync(MotionTimelineCommand);
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.motionTimeline && input !== undefined) {
+    const { action } = decodeMotionTimeline(input);
+    if (action.type === "videoLibrary")
+      return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+    if (
+      action.type === "read" ||
+      action.type === "readEditProposal" ||
+      action.type === "audioAnalysis" ||
+      action.type === "storageSettings" ||
+      action.type === "exportStatus" ||
+      action.type === "personalTemplates" ||
+      action.type === "videoBoard" ||
+      action.type === "readDelivery"
+    ) {
+      return [AuthFilesystemReadScope];
+    }
+    if (
+      action.type === "setStorageDirectory" ||
+      action.type === "moveStorage" ||
+      (action.type === "startExport" && action.settings.directory !== undefined)
+    ) {
+      return [AuthFilesystemWriteScope, AuthFilesystemReadScope, AuthSettingsWriteScope];
+    }
+    return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

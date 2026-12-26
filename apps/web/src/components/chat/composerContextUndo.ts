@@ -72,6 +72,8 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
 export function reconcileAttachmentContextReferences(input: {
   referencedContextIds: ReadonlySet<string>;
   files: ReadonlyArray<ComposerFileAttachment>;
+  /** A template soundtrack is owned by the form, not by an inline chip. */
+  independentFileId?: string | undefined;
   /** Attachments of a queued message being edited, and those removed during the edit. */
   queuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding>;
   removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding>;
@@ -94,7 +96,7 @@ export function reconcileAttachmentContextReferences(input: {
   const filesToRemove: string[] = [];
   for (const file of input.files) {
     const contextId = fileContextReference(file).contextId;
-    if (input.referencedContextIds.has(contextId)) continue;
+    if (file.id === input.independentFileId || input.referencedContextIds.has(contextId)) continue;
     input.retained.files.set(contextId, file);
     filesToRemove.push(file.id);
   }

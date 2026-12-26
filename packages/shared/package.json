@@ -3,6 +3,34 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./motionCaptions": {
+      "types": "./src/motionCaptions.ts",
+      "import": "./src/motionCaptions.ts"
+    },
+    "./motionBeats": {
+      "types": "./src/motionBeats.ts",
+      "import": "./src/motionBeats.ts"
+    },
+    "./motionTemplates": {
+      "types": "./src/motionTemplates.ts",
+      "import": "./src/motionTemplates.ts"
+    },
+    "./motionStyleKitRuntime": {
+      "types": "./src/motionStyleKitRuntime.ts",
+      "import": "./src/motionStyleKitRuntime.ts"
+    },
+    "./motionEffects": {
+      "types": "./src/motionEffects.ts",
+      "import": "./src/motionEffects.ts"
+    },
+    "./motionGradeRenderer": {
+      "types": "./src/motionGradeRenderer.d.ts",
+      "import": "./src/motionGradeRenderer.js"
+    },
+    "./motionPaths": {
+      "types": "./src/motionPaths.ts",
+      "import": "./src/motionPaths.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

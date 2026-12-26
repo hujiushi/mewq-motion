@@ -1001,10 +1001,10 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
-    const canPreviewMedia =
-      mediaMimeTypeFromExtension(
-        fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
-      ) !== null;
+    const mediaMimeType = mediaMimeTypeFromExtension(
+      fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
+    );
+    const canPreviewMedia = mediaMimeType !== null;
     const panelPath =
       fileLinkMeta.workspaceRelativePath ??
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
@@ -1056,6 +1056,7 @@ function useChatMarkdownState(
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        preferMediaPreview={mediaMimeType?.startsWith("video/") === true}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)

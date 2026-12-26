@@ -100,6 +100,7 @@ export function blockedAssetUrlState(
     fileAccess.canReadFiles ||
     (resource._tag !== "workspace-file" &&
       resource._tag !== "media-file" &&
+      resource._tag !== "motion-template-media" &&
       resource._tag !== "draft-workspace-file" &&
       !(resource._tag === "native-app-icon" && resource.app._tag === "app-path"))
   ) {

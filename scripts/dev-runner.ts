@@ -31,6 +31,7 @@ const BASE_WEB_PORT = 5733;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
+const MEWQ_DESKTOP_QUIT_FILE = "MEWQ_DESKTOP_QUIT_FILE";
 // Browsers block these ports before networking even when curl accepts them.
 // https://fetch.spec.whatwg.org/#port-blocking
 const FETCH_BAD_PORTS = new Set([
@@ -332,7 +333,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const path = yield* Path.Path;
   // The server stores an explicit home's state in userdata, which for ~/.t3 is the live
   // install. Left implicit, dev state goes to ~/.t3/dev.
-  const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".t3");
+  const isLiveHome =
+    path.relative(path.join(yield* HostProcess.HomeDirectory, ".t3"), resolvedBaseDir) === "";
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {
@@ -909,6 +911,18 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     env,
   });
 
+  const platform = yield* HostProcess.Platform;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (platform === "win32" && input.mode === "dev:desktop") {
+    // Windows can clean an empty system temp directory while Electron is still running.
+    const directory = path.join(baseDir, "caches");
+    yield* fs.makeDirectory(directory, { recursive: true });
+    const launch = yield* fs.makeTempDirectoryScoped({ directory, prefix: "mewq-desktop-launch-" });
+    env[MEWQ_DESKTOP_QUIT_FILE] = path.join(launch, "closed");
+  } else delete env[MEWQ_DESKTOP_QUIT_FILE];
+  const desktopQuitFile = env[MEWQ_DESKTOP_QUIT_FILE];
+
   const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
   const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
   const processContext = {
@@ -928,7 +942,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     // does not pass SIGTERM on to Vite and the server. Windows tears down with
     // taskkill /T instead, and a detached shell there leaves vp to open a
     // visible console of its own.
-    detached: (yield* HostProcess.Platform) !== "win32",
+    detached: platform !== "win32",
     forceKillAfter: "1500 millis",
   }).pipe(
     Effect.mapError(
@@ -945,7 +959,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     input.memoryLimitGb === undefined
       ? defaultDevMemoryLimitBytes()
       : input.memoryLimitGb * 1024 ** 3;
-  const exitCode = yield* child.exitCode.pipe(
+  const runnerExit = child.exitCode.pipe(
     Effect.mapError(
       (cause) =>
         new DevRunnerProcessError({
@@ -954,8 +968,35 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           cause,
         }),
     ),
+  );
+  const desktopClosed =
+    desktopQuitFile === undefined
+      ? Effect.never
+      : Effect.gen(function* () {
+          while (!(yield* fs.exists(desktopQuitFile))) yield* Effect.sleep("200 millis");
+          return null;
+        });
+  const exitCode = yield* runnerExit.pipe(
+    Effect.raceFirst(desktopClosed),
     Effect.raceFirst(enforceDevMemoryLimit(memoryLimitBytes)),
   );
+  if (exitCode === null) {
+    if (yield* child.isRunning) {
+      yield* child.kill({ forceKillAfter: "1500 millis" }).pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            if (yield* child.isRunning)
+              return yield* new DevRunnerProcessError({
+                ...processContext,
+                operation: "wait-for-exit",
+                cause,
+              });
+          }),
+        ),
+      );
+    }
+    return;
+  }
   if (exitCode !== 0) {
     return yield* new DevRunnerProcessExitError({
       ...processContext,

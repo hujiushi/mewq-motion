@@ -29,6 +29,8 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
+  MotionTimelineError,
+  MOTION_PROTOCOL_VERSION,
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
@@ -241,6 +243,23 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { uncheckedMotionThreads, motionLibraryPage } from "./motion/MotionVideoIndex.ts";
+import { applyMotionTimeline } from "./motion/MotionWorkspace.ts";
+import { transcribeMotionCaptions } from "./motion/MotionCaptions.ts";
+import { SpeechService } from "./speech/SpeechService.ts";
+import { motionMediaPath } from "./motion/MotionStorage.ts";
+import {
+  listMotionPersonalTemplates,
+  motionPersonalTemplateMediaPath,
+  setMotionPersonalTemplateDefault,
+} from "./motion/MotionPersonalTemplates.ts";
+import {
+  activateMotionLicenseKey,
+  deleteImportedStyleKit,
+  exportStyleKitPackage,
+  importStyleKitPackage,
+  listInstalledStyleKits,
+} from "./motion/MotionStyleKitPackages.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
@@ -1461,6 +1480,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  speech?: SpeechService["Service"],
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1959,6 +1979,7 @@ export const layerWsRpc = (
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
           shellResumeCompletionMarker: true,
+          motionProtocol: MOTION_PROTOCOL_VERSION,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
@@ -3169,6 +3190,171 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.motionTimeline]: Effect.fn("Motion.timeline")(function* (input) {
+          if (input.action.type === "videoLibrary") {
+            const after = input.action.after;
+            const threads = yield* Effect.all([
+              orchestrationEngine.listActiveThreads(),
+              orchestrationEngine.readShellSnapshot({ location: "archive" }).pipe(Effect.flatten),
+            ]).pipe(
+              Effect.mapError(
+                () => new MotionTimelineError({ message: "Could not list Motion videos." }),
+              ),
+            );
+            const authorized = new Map(
+              [...threads[0], ...threads[1].archivedThreads].map(
+                ({ id, title }) => [id, title || id] as const,
+              ),
+            );
+            const failure = () =>
+              new MotionTimelineError({ message: "Could not read Motion video index." });
+            const missing = yield* Effect.try({
+              try: () => uncheckedMotionThreads(config.stateDir, [...authorized.keys()]),
+              catch: failure,
+            });
+            const checked = yield* Effect.forEach(
+              missing.slice(0, 32),
+              (id) =>
+                Effect.gen(function* () {
+                  const cwd = yield* threadWorkspaceRoot(id);
+                  if (!cwd) return false;
+                  return yield* Effect.promise(() =>
+                    applyMotionTimeline(
+                      { cwd, threadId: id, action: { type: "videoBoard" } },
+                      config.stateDir,
+                    ).then(
+                      () => true,
+                      () => false,
+                    ),
+                  );
+                }),
+              { concurrency: 4 },
+            );
+            const page = yield* Effect.try({
+              try: () => motionLibraryPage(config.stateDir, authorized, after),
+              catch: failure,
+            });
+            return { ...page, incomplete: missing.length > 32, partial: checked.includes(false) };
+          }
+          const templateAction = input.action;
+          if (
+            templateAction.type === "personalTemplates" ||
+            templateAction.type === "setPersonalTemplateDefault"
+          ) {
+            return yield* Effect.tryPromise({
+              try: async () => ({
+                type: "personalTemplates" as const,
+                versions:
+                  templateAction.type === "setPersonalTemplateDefault"
+                    ? await setMotionPersonalTemplateDefault(config.stateDir, templateAction.ref)
+                    : await listMotionPersonalTemplates(config.stateDir),
+              }),
+              catch: () =>
+                new MotionTimelineError({
+                  message: "The personal template library could not be read.",
+                }),
+            });
+          }
+          if (
+            templateAction.type === "styleKits" ||
+            templateAction.type === "importStyleKit" ||
+            templateAction.type === "deleteStyleKit" ||
+            templateAction.type === "setEntitlement"
+          ) {
+            return yield* Effect.tryPromise({
+              try: async () => {
+                if (templateAction.type === "importStyleKit") {
+                  const res = await importStyleKitPackage(
+                    config.stateDir,
+                    templateAction.packageJson,
+                  );
+                  return {
+                    type: "styleKits" as const,
+                    kits: res.kits,
+                    entitlement: res.entitlement,
+                  };
+                }
+                if (templateAction.type === "deleteStyleKit") {
+                  const res = await deleteImportedStyleKit(
+                    config.stateDir,
+                    templateAction.kitId,
+                    templateAction.version,
+                  );
+                  return {
+                    type: "styleKits" as const,
+                    kits: res.kits,
+                    entitlement: res.entitlement,
+                  };
+                }
+                if (templateAction.type === "setEntitlement") {
+                  await activateMotionLicenseKey(config.stateDir, templateAction.licenseKey);
+                }
+                const library = await listInstalledStyleKits(config.stateDir);
+                return {
+                  type: "styleKits" as const,
+                  kits: library.kits,
+                  entitlement: library.entitlement,
+                };
+              },
+              catch: (error) =>
+                new MotionTimelineError({
+                  message:
+                    error instanceof Error ? error.message : "The style kit library could not be updated.",
+                }),
+            });
+          }
+          if (templateAction.type === "exportStyleKit") {
+            return yield* Effect.tryPromise({
+              try: async () => {
+                const exported = await exportStyleKitPackage(
+                  config.stateDir,
+                  templateAction.kitId,
+                  templateAction.version,
+                );
+                return {
+                  type: "styleKitPackage" as const,
+                  fileName: exported.fileName,
+                  packageJson: exported.packageJson,
+                };
+              },
+              catch: (error) =>
+                new MotionTimelineError({
+                  message:
+                    error instanceof Error ? error.message : "Could not export the .mewqkit package.",
+                }),
+            });
+          }
+          const settings =
+            input.action.type === "storageSettings" || input.action.type === "setStorageDirectory";
+          const cwd = settings
+            ? input.cwd
+            : input.threadId
+              ? yield* threadWorkspaceRoot(input.threadId)
+              : undefined;
+          if (!cwd)
+            return yield* new MotionTimelineError({
+              message: "Open a saved Motion conversation first.",
+            });
+          if (input.action.type === "transcribeCaptions") {
+            if (!speech)
+              return yield* new MotionTimelineError({
+                message: "Local subtitle transcription is unavailable on this host.",
+              });
+            return yield* transcribeMotionCaptions(
+              { ...input, cwd },
+              input.action,
+              config.stateDir,
+              speech,
+            );
+          }
+          return yield* Effect.tryPromise({
+            try: () => applyMotionTimeline({ ...input, cwd }, config.stateDir),
+            catch: (error) =>
+              new MotionTimelineError({
+                message: error instanceof Error ? error.message : "Motion processing failed.",
+              }),
+          });
+        }),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(
@@ -3233,6 +3419,21 @@ export const layerWsRpc = (
             ) {
               return yield* issueAssetUrl({ resource: input.resource });
             }
+            if (input.resource._tag === "motion-template-media") {
+              const resource = input.resource;
+              const trustedMotionPath = yield* Effect.tryPromise({
+                try: () =>
+                  motionPersonalTemplateMediaPath(
+                    config.stateDir,
+                    resource.template,
+                    resource.media,
+                  ),
+                catch: (cause) => new AssetWorkspaceContextResolutionError({ resource, cause }),
+              });
+              if (!trustedMotionPath)
+                return yield* new AssetWorkspaceContextNotFoundError({ resource });
+              return yield* issueAssetUrl({ resource, trustedMotionPath });
+            }
             if (input.resource._tag === "draft-workspace-file") {
               return yield* issueAssetUrl({
                 resource: input.resource,
@@ -3293,9 +3494,24 @@ export const layerWsRpc = (
                 resource: input.resource,
               });
             }
+            const workspaceRoot = thread.thread.worktreePath ?? project.value.workspaceRoot;
+            const resource = input.resource;
+            if (
+              resource._tag === "media-file" &&
+              resource.path.startsWith(".mewq-motion/sessions/")
+            ) {
+              const trustedMotionPath = yield* Effect.tryPromise({
+                try: () =>
+                  motionMediaPath(workspaceRoot, resource.threadId, resource.path, config.stateDir),
+                catch: (cause) => new AssetWorkspaceContextResolutionError({ resource, cause }),
+              });
+              if (!trustedMotionPath)
+                return yield* new AssetWorkspaceContextNotFoundError({ resource });
+              return yield* issueAssetUrl({ resource, trustedMotionPath });
+            }
             return yield* issueAssetUrl({
-              resource: input.resource,
-              workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
+              resource,
+              workspaceRoot,
             });
           }),
         [WS_METHODS.assetsPersistChatAttachments]: (input) =>
@@ -3801,6 +4017,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const speech = yield* SpeechService;
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -3889,6 +4106,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              speech,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

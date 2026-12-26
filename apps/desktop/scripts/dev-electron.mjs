@@ -8,6 +8,11 @@ import {
   resolveDevProtocolClient,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
+import {
+  desktopExitAction,
+  startWindowsDesktopBackendBuild,
+  stopWindowsDevProcessTree,
+} from "./dev-backend.mjs";
 import { waitForResources } from "./wait-for-resources.mjs";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -28,7 +33,6 @@ const requiredFiles = [
   "dist-electron/snapShot/GlobalShiftShortcutWorker.cjs",
   "dist-electron/snapShot/RegionSnapShotWorker.cjs",
   "dist-electron/snapShot/SnapShotAccessibilityWorker.cjs",
-  "../server/dist/bin.mjs",
 ];
 const watchedDirectories = [
   { directory: "dist-electron", files: new Set(["main.cjs", "preload.cjs"]) },
@@ -44,47 +48,26 @@ const watchedDirectories = [
       "SnapShotAccessibilityWorker.cjs",
     ]),
   },
-  { directory: "../server/dist", files: new Set(["bin.mjs"]) },
 ];
 const forcedShutdownTimeoutMs = 1_500;
 const restartDebounceMs = 120;
 const childTreeGracePeriodMs = 1_200;
 const remoteDebuggingPort = process.env.T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
+const desktopQuitFile = process.env.MEWQ_DESKTOP_QUIT_FILE?.trim();
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 const parentPid = process.ppid;
 const parentWatchIntervalMs = 1_000;
 
-NodeChildProcess.execFileSync(
-  process.execPath,
-  [NodePath.join(desktopDir, "scripts/build-browser-secret.mjs")],
-  { stdio: "inherit" },
-);
-NodeChildProcess.execFileSync(
-  process.execPath,
-  [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
-  { stdio: "inherit" },
-);
-
-await waitForResources({
-  baseDir: desktopDir,
-  files: requiredFiles,
-  tcpHost: devServer.hostname,
-  tcpPort: port,
-});
-
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
-const devProtocolClient = resolveDevProtocolClient();
-if (devProtocolClient) {
-  childEnv.T3CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
-  childEnv.T3CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
-}
 
 let shuttingDown = false;
 let restartTimer = null;
 let currentApp = null;
 let restartQueue = Promise.resolve();
+let desktopBackend;
+let devProtocolClient;
 const expectedExits = new WeakSet();
 const watchers = [];
 
@@ -146,10 +129,9 @@ function startApp() {
       currentApp = null;
     }
 
-    const exitedAbnormally = signal !== null || code !== 0;
-    if (!shuttingDown && !expectedExits.has(app) && exitedAbnormally) {
-      scheduleRestart();
-    }
+    const action = desktopExitAction(code, signal, shuttingDown || expectedExits.has(app));
+    if (action === "restart") scheduleRestart();
+    if (action === "quit" && hostPlatform === "win32") void shutdown(0);
   });
 }
 
@@ -159,8 +141,13 @@ async function stopApp() {
     return;
   }
 
-  currentApp = null;
   expectedExits.add(app);
+  if (hostPlatform === "win32") {
+    await stopWindowsDevProcessTree(app);
+    if (currentApp === app) currentApp = null;
+    return;
+  }
+  currentApp = null;
 
   await new Promise((resolve) => {
     let settled = false;
@@ -180,10 +167,7 @@ async function stopApp() {
     cleanupStaleDevApps();
 
     setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
+      if (settled) return;
       app.kill("SIGKILL");
       killChildTreeByPid(app.pid, "KILL");
       cleanupStaleDevApps();
@@ -206,16 +190,26 @@ function scheduleRestart() {
     restartQueue = restartQueue
       .catch(() => undefined)
       .then(async () => {
+        if (shuttingDown) return;
         await stopApp();
         if (!shuttingDown) {
           startApp();
         }
+      })
+      .catch((error) => {
+        console.error(
+          `[desktop-dev] Could not restart this Electron process tree: ${error.message}`,
+        );
       });
   }, restartDebounceMs);
 }
 
 function startWatchers() {
-  for (const { directory, files } of watchedDirectories) {
+  const sources =
+    desktopBackend === undefined
+      ? [...watchedDirectories, { directory: "../server/dist", files: new Set(["bin.mjs"]) }]
+      : watchedDirectories;
+  for (const { directory, files } of sources) {
     const watcher = NodeFS.watch(
       NodePath.join(desktopDir, directory),
       { persistent: true },
@@ -229,6 +223,20 @@ function startWatchers() {
     );
 
     watchers.push(watcher);
+  }
+  if (desktopBackend) {
+    const backend = desktopBackend;
+    const checkReady = () => {
+      if (!backend.readReadyBuild()) return;
+      console.log("[desktop-dev] Server bundle rebuilt. Restarting MewQ Motion.");
+      scheduleRestart();
+    };
+    watchers.push(
+      NodeFS.watch(backend.directory, { persistent: true }, (_event, filename) => {
+        if (filename === null || filename === NodePath.basename(backend.ready)) checkReady();
+      }),
+    );
+    checkReady();
   }
 }
 
@@ -255,19 +263,37 @@ async function shutdown(exitCode) {
     watcher.close();
   }
 
-  await stopApp();
+  await restartQueue;
+  const appStopped = await stopApp().then(
+    () => true,
+    (error) => {
+      console.error(`[desktop-dev] Could not stop this Electron process tree: ${error.message}`);
+      return false;
+    },
+  );
+  if (desktopBackend) {
+    await desktopBackend.stop({ removeBundle: appStopped }).catch((error) => {
+      console.error(
+        `[desktop-dev] Could not remove this session's backend bundle: ${error.message}`,
+      );
+    });
+  }
   killChildTree("TERM");
   await new Promise((resolve) => {
     setTimeout(resolve, childTreeGracePeriodMs);
   });
   killChildTree("KILL");
 
+  if (exitCode === 0 && desktopQuitFile) {
+    try {
+      NodeFS.writeFileSync(desktopQuitFile, "closed\n", { flag: "wx" });
+    } catch (error) {
+      if (error.code !== "EEXIST")
+        console.error(`[desktop-dev] Could not report quit: ${error.message}`);
+    }
+  }
   process.exit(exitCode);
 }
-
-startWatchers();
-cleanupStaleDevApps();
-startApp();
 
 process.once("SIGINT", () => {
   void shutdown(130);
@@ -278,6 +304,65 @@ process.once("SIGTERM", () => {
 process.once("SIGHUP", () => {
   void shutdown(129);
 });
+
+try {
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [NodePath.join(desktopDir, "scripts/build-browser-secret.mjs")],
+    { stdio: "inherit" },
+  );
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
+    { stdio: "inherit" },
+  );
+
+  let backendFiles = ["../server/dist/bin.mjs"];
+  if (hostPlatform === "win32") {
+    desktopBackend = startWindowsDesktopBackendBuild(
+      NodePath.resolve(desktopDir, "../server"),
+      childEnv,
+    );
+    childEnv.T3CODE_DESKTOP_DEV_BACKEND_ENTRY = desktopBackend.entry;
+    backendFiles = [desktopBackend.entry, desktopBackend.ready];
+  }
+  const resourcesReady = waitForResources({
+    baseDir: desktopDir,
+    files: [...requiredFiles, ...backendFiles],
+    tcpHost: devServer.hostname,
+    tcpPort: port,
+  });
+  if (desktopBackend) {
+    await Promise.race([
+      resourcesReady,
+      desktopBackend.closed.then((error) => {
+        throw error;
+      }),
+    ]);
+    desktopBackend.readReadyBuild();
+    void desktopBackend.closed.then((error) => {
+      if (!shuttingDown)
+        console.error(`[desktop-dev] ${error.message} The last successful build stays available.`);
+    });
+  } else {
+    await resourcesReady;
+  }
+
+  if (!shuttingDown) {
+    devProtocolClient = resolveDevProtocolClient();
+    if (devProtocolClient) {
+      childEnv.T3CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
+      childEnv.T3CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
+    }
+    startWatchers();
+    cleanupStaleDevApps();
+    startApp();
+  }
+} catch (error) {
+  console.error(error);
+  await shutdown(1);
+}
+
 // A parent killed without forwarding a signal leaves us reparented (to a subreaper on Linux, not
 // necessarily PID 1), and nothing else would ever stop the restart loop. This only notices the
 // death of our direct parent, so vite.config.ts launches us without a shell in between. Windows

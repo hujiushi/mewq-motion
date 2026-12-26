@@ -41,6 +41,7 @@ interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
   children?: ReactNode;
   compact: boolean;
+  primarySubmitLabel?: string | undefined;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
@@ -236,6 +237,7 @@ export function CollapsedComposerStopAction({
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
+  primarySubmitLabel,
   canOperateThread,
   pendingAction,
   isRunning,
@@ -389,6 +391,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
+  const visibleSubmitLabel =
+    !showResume && !isEditingQueuedMessage && !isRunning ? primarySubmitLabel : undefined;
 
   const submitLabel = showResume
     ? gt("Resume thread")
@@ -400,7 +404,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           ? gt("Queue message")
           : isRunning
             ? gt("Steer message")
-            : gt("Submit message");
+            : (visibleSubmitLabel ?? gt("Submit message"));
   const submitStatus = isEnvironmentUnavailable
     ? gt("Environment disconnected")
     : isSendHeld
@@ -441,10 +445,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+        "relative isolate flex h-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 [&_svg]:pointer-events-none",
+        visibleSubmitLabel
+          ? "min-w-24 gap-1.5 whitespace-nowrap px-3 text-xs font-medium"
+          : "w-9 sm:w-8",
+        visibleSubmitLabel
+          ? "bg-mewq-accent text-mewq-accent-foreground hover:brightness-105 disabled:opacity-55"
+          : stageBackdropVariant
+            ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+            : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
       onClick={(event) => {
@@ -464,13 +473,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       aria-label={submitStatus ?? submitLabel}
       aria-busy={isBusyOrHeld || undefined}
     >
-      {stageBackdropVariant ? (
+      {stageBackdropVariant && !visibleSubmitLabel ? (
         <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
+      ) : visibleSubmitLabel ? (
+        visibleSubmitLabel
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (

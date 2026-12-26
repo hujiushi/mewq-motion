@@ -37,6 +37,18 @@ function shownAfterDismissing(dismissed: ServerProvider, shown: ServerProvider):
 }
 
 describe("compatibility banners", () => {
+  it("offers setup guidance when the Antigravity runtime is missing", () => {
+    expect(
+      getProviderStatusMessage({
+        ...provider,
+        driver: ProviderDriverKind.make("antigravity"),
+        installed: false,
+        status: "error",
+        message: "Antigravity ACP runtime is not installed.",
+      }),
+    ).toBe("Install the Antigravity ACP runtime in provider settings to use this model.");
+  });
+
   it("shows and dismisses a warning on a healthy provider, then clears it after policy relaxation", () => {
     expect(shouldShowProviderStatusBanner(provider, false)).toBe(true);
     expect(shownAfterDismissing(provider, provider)).toBe(false);

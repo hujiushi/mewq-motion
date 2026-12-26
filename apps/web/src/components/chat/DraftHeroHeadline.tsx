@@ -60,12 +60,14 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly motion?: "template" | "brief" | undefined;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  motion,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -363,7 +365,14 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
+      {motion && hasResolvedProject && !isScratchDraft ? (
+        <div className="w-full space-y-2 px-3">
+          <h1 className="text-xl font-semibold tracking-tight">
+            {motion === "template" ? <T>Create from a template</T> : <T>Start a video</T>}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2 text-sm">{projectSelector}</div>
+        </div>
+      ) : hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={activeProjectTitle ?? gt("Choose a project")}>
           {projectSelector}
         </DraftHeroProjectHeading>

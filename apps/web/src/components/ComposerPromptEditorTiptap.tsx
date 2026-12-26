@@ -121,6 +121,7 @@ import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isRichTextFormattingShortcut } from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { XIcon } from "lucide-react";
 import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -293,7 +294,26 @@ const ComposerMentionExtension = Node.create({
   },
 });
 
-function ComposerMentionNodeView({ node }: NodeViewProps) {
+function RemoveInlineReference({ name, remove }: { name: string; remove: () => void }) {
+  const gt = useGT();
+  return (
+    <button
+      type="button"
+      contentEditable={false}
+      aria-label={gt("Remove {name}", { name })}
+      className="inline-grid size-4 shrink-0 cursor-pointer place-items-center self-center rounded text-muted-foreground opacity-0 outline-none group-hover/reference:opacity-100 group-focus-within/reference:opacity-100 hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        remove();
+      }}
+    >
+      <XIcon className="size-3" aria-hidden />
+    </button>
+  );
+}
+
+function ComposerMentionNodeView({ node, deleteNode }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
@@ -322,7 +342,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
     </ContextChip>
   );
   return (
-    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+    <NodeViewWrapper as="span" className={cn(CHIP_NODE_SELECTION_CLASS_NAME, "group/reference")}>
       <Tooltip>
         <TooltipTrigger render={chip} />
         <TooltipPopup side="top" className="pointer-events-auto">
@@ -333,6 +353,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
           />
         </TooltipPopup>
       </Tooltip>
+      <RemoveInlineReference name={basenameOfPath(path)} remove={deleteNode} />
     </NodeViewWrapper>
   );
 }
@@ -416,7 +437,7 @@ function composerSkillMeta(
   };
 }
 
-function ComposerSkillNodeView({ node }: NodeViewProps) {
+function ComposerSkillNodeView({ node, deleteNode }: NodeViewProps) {
   const actions = use(ComposerContextActionsContext);
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
@@ -429,7 +450,7 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
     ? formatProviderSkillDisplayName(skill)
     : (node.attrs.skillLabel as string) || skillName;
   return (
-    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+    <NodeViewWrapper as="span" className={cn(CHIP_NODE_SELECTION_CLASS_NAME, "group/reference")}>
       <SkillChipPopover
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
@@ -437,6 +458,7 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
           skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
         }
       />
+      <RemoveInlineReference name={skillLabel} remove={deleteNode} />
     </NodeViewWrapper>
   );
 }
@@ -602,11 +624,12 @@ const ComposerContextReferenceExtension = Node.create({
   },
 });
 
-function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProps) {
+function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
+  const label = (node.attrs.label as string) ?? "";
   return (
     <NodeViewWrapper
       as="span"
-      className={CHIP_NODE_SELECTION_CLASS_NAME}
+      className={cn(CHIP_NODE_SELECTION_CLASS_NAME, "group/reference")}
       onKeyDown={(event: ReactKeyboardEvent<HTMLElement>) => {
         // Paste and drop still add chips while dictation makes the editor read-only; a focused chip removes itself.
         if (
@@ -626,8 +649,9 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
       <ComposerContextReferenceChip
         kind={(node.attrs.kind as string) ?? ""}
         contextId={(node.attrs.contextId as string) ?? ""}
-        label={(node.attrs.label as string) ?? ""}
+        label={label}
       />
+      <RemoveInlineReference name={label} remove={deleteNode} />
     </NodeViewWrapper>
   );
 }

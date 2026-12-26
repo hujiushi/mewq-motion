@@ -33,6 +33,40 @@ async function loadMetadata(screen: Screen) {
 }
 
 describe("MediaVideoPlayer", () => {
+  it("starts a replacement preview at the saved position, clamped to its duration", async () => {
+    await using screen = await render(
+      <MediaVideoPlayer
+        src="/mewq-samples/historical-engraving-beat.mp4"
+        label="replacement"
+        preload="metadata"
+        initialTime={999}
+      />,
+    );
+    const video = screen.getByLabelText("replacement").element() as HTMLVideoElement;
+    await vi.waitFor(() => {
+      expect(Number.isFinite(video.duration)).toBe(true);
+      expect(video.currentTime).toBeGreaterThan(video.duration - 0.2);
+      expect(video.currentTime).toBeLessThanOrEqual(video.duration);
+    });
+  });
+
+  it("plays from an explicit preview control and shows it again on pause", async () => {
+    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+    await using screen = await render(
+      <MediaVideoPlayer src="/asset/clip.mp4" label="clip" showPlayButton />,
+    );
+    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
+    using play = vi.spyOn(video, "play").mockImplementation(async () => {
+      video.dispatchEvent(new Event("play"));
+    });
+
+    await screen.getByRole("button", { name: "Play clip" }).click();
+    expect(play).toHaveBeenCalledTimes(1);
+    await expect.element(screen.getByRole("button", { name: "Play clip" })).not.toBeInTheDocument();
+    await act(() => video.dispatchEvent(new Event("pause")));
+    await expect.element(screen.getByRole("button", { name: "Play clip" })).toBeVisible();
+  });
+
   it("keeps a loaded paused video when only its URL is re-signed", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
     await using screen = await render(

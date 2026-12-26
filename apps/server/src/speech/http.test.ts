@@ -91,6 +91,7 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
           updateModelUnloadTimeout: () =>
             Effect.succeed({ supported: false as const, reason: "test" }),
           transcribe,
+          transcribeLocalSegments: () => Effect.die("not used"),
           startStream: () => Effect.die("not used"),
           removeModel: () => Effect.succeed({ models: [] }),
         }),
@@ -344,6 +345,7 @@ effectIt.effect.each([
         updateAcceleration: () => Effect.fail(error),
         updateModelUnloadTimeout: () => Effect.fail(error),
         transcribe,
+        transcribeLocalSegments: () => Effect.die("not used"),
         startStream: () => Effect.fail(error),
         removeModel: () => Effect.fail(error),
       });

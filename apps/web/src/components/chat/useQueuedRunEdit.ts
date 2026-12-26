@@ -76,6 +76,7 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import { motionVideoTargetFromContext } from "../motion/motionVideoSelection";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -303,6 +304,8 @@ export function useQueuedRunEdit(input: {
     store.clearComposerContent(target);
     store.clearDraftThread(target);
     store.setPrompt(target, text);
+    const motionTarget = motionVideoTargetFromContext(context);
+    if (motionTarget) store.setMotionInstructionTarget(target, motionTarget);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
@@ -441,6 +444,7 @@ export function useQueuedRunEdit(input: {
       queued === undefined ||
       workflow.activeRun === null ||
       !workflow.canPromoteToSteer ||
+      motionVideoTargetFromContext(queued.context) !== undefined ||
       (queued.run.freshContext === true && !workflow.promoteSkipsCompaction)
     ) {
       return;

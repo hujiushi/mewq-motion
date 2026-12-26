@@ -21,6 +21,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's symlink cannot create a Windows junction.
+import * as NodeFSP from "node:fs/promises";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -1119,6 +1121,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* installation.remove();
       expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
     }),
+  );
+
+  it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
+    "uses a relocated Windows CLI when the managed runtime is invalid",
+    () =>
+      Effect.gen(function* () {
+        const { installation, baseDir, fs, path } = yield* makeHarness({ previous: true });
+        const previous = yield* installation.resolve();
+        const relocated = path.join(baseDir, "relocated-agy");
+        yield* fs.makeDirectory(path.join(relocated, "bin"), { recursive: true });
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(relocated, path.join(baseDir, "agy"), "junction"),
+        );
+        const externalExecutable = path.join(relocated, "bin", "agy.exe");
+        yield* fs.writeFileString(externalExecutable, "external cli");
+        const env = { PATH: "", LOCALAPPDATA: baseDir };
+        expect((yield* installation.resolve(undefined, env)).source).toBe("managed");
+
+        yield* fs.remove(previous.executablePath);
+
+        const selected = yield* installation.acquire(undefined, env);
+        expect(selected).toMatchObject({
+          source: "local-install",
+          executablePath: externalExecutable,
+          managedVersionDirectory: null,
+          recoveredFromManaged: true,
+        });
+        expect(yield* fs.exists(path.join(installation.managedDirectory, "active.json"))).toBe(
+          true,
+        );
+        expect(
+          yield* installation.resolve(path.join(baseDir, "missing.exe"), env).pipe(Effect.flip),
+        ).toMatchObject({ operation: "resolve" });
+      }),
   );
 
   it.effect(

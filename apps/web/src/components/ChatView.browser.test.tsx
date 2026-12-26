@@ -3,6 +3,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   EnvironmentId,
   IssueTrackerKind,
+  MOTION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
   ThreadId,
@@ -12,6 +13,7 @@ import {
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { motionSessionDirectory } from "@t3tools/shared/motionPaths";
 import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
@@ -232,6 +234,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    motionDeveloperMode: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
@@ -433,6 +436,824 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("keeps Motion titlebar controls in separate space and aligns the prompt pickers", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1500, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _environment = installFakeEnvironment([]);
+  using _projectFile = answerMissingProjectFile();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("motion-layout");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("motion-layout"),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const motion = screen.getByRole("complementary", { name: "Motion workspace" });
+  await expect.element(motion).toBeVisible();
+  const motionPanel = motion.element().closest<HTMLElement>("[data-preview-panel-mode]")!;
+  screen.container.classList.add("wco");
+  style.append(".wco { --workspace-native-controls-inset: 144px; }");
+  const rect = (name: string) =>
+    screen.getByRole("button", { name, exact: true }).element().getBoundingClientRect();
+  const chatControls = rect("Toggle right panel");
+  expect
+    .soft(chatControls.right)
+    .toBeLessThanOrEqual(motion.element().getBoundingClientRect().left);
+  expect
+    .soft(
+      motion.getByRole("button", { name: "Color grading" }).element().getBoundingClientRect().right,
+    )
+    .toBeLessThanOrEqual(window.innerWidth - 144);
+
+  const editor = screen.getByTestId("composer-editor").element();
+  const promptLeft =
+    editor.getBoundingClientRect().left + parseFloat(getComputedStyle(editor).paddingLeft);
+  const template = rect("Select animation template");
+  const skill = rect("Select provider skills");
+  expect.soft(template.left).toBeCloseTo(promptLeft, 0);
+  expect(skill.top).toBeCloseTo(template.top, 0);
+
+  await page.viewport(900, 800);
+  expect(getComputedStyle(motionPanel).display).toBe("none");
+  await expect
+    .element(screen.getByRole("button", { name: "Toggle right panel", exact: true }))
+    .toBeVisible();
+});
+
+async function checkMotionModelPicker(action: string) {
+  const picker = document.querySelector<HTMLElement>(
+    "[data-motion-model] [data-chat-provider-model-picker]",
+  );
+  if (!picker) throw new Error("Missing video workspace model picker");
+  const generate = page.getByRole("button", { name: action, exact: true }).element();
+  expect(generate.closest("[data-motion-generate]")?.contains(picker)).toBe(true);
+  expect(picker.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  await userEvent.click(picker);
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+  if (action === "Generate my version") {
+    const search = page.getByPlaceholder("Search models...");
+    await search.fill("5.5");
+    await page.getByRole("option", { name: /5\.5/ }).click();
+    if (search.query()) await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(picker.textContent).toContain("5.5"));
+  } else await userEvent.keyboard("{Escape}");
+}
+
+function answerMissingProjectFile() {
+  return answerRpc(WS_METHODS.projectsReadFile, () =>
+    Effect.succeed({
+      relativePath: "t3.json",
+      contents: "",
+      byteLength: 0,
+      truncated: false,
+      exists: false,
+    }),
+  );
+}
+
+it("opens local editing and Pro chat from the home workspace without losing the draft", async () => {
+  const initialDrafts = useComposerDraftStore.getState();
+  using _restoreDrafts = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initialDrafts, true),
+  };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("home-studio", 1);
+  const next = threadWithHistory("home-next", 1);
+  using _environment = installFakeEnvironment([thread, next], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  using _projectFile = answerMissingProjectFile();
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  using _library = answerRpc(WS_METHODS.motionTimeline, () =>
+    Effect.succeed({
+      type: "videoLibrary",
+      items: ["Silk Road", "A train through the mountains", "Harbor letters"].map(
+        (title, index) => {
+          const id = String(index + 1).repeat(32);
+          return {
+            threadId: thread.id,
+            conversation: thread.title,
+            video: {
+              id,
+              title,
+              versions: [
+                {
+                  videoId: id,
+                  videoRevisionId: id,
+                  title,
+                  status: "draft",
+                  updatedAt: "2026-12-19T00:00:00Z",
+                  frames: 180,
+                },
+              ],
+            },
+          };
+        },
+      ),
+    }),
+  );
+  await act(() => router.navigate({ to: "/motion/$section", params: { section: "home" } }));
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(button("Professional chat")).toBeVisible();
+  expect(button("Professional chat").element().closest("header")).toBeNull();
+  await expect.element(button("Choose template")).toBeVisible();
+  await expect.element(button("Start remake")).toBeVisible();
+  await expect.element(button("Work locally")).not.toBeInTheDocument();
+  await expect.element(button("Smart editing")).not.toBeInTheDocument();
+  await expect.element(button("One-click grading")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Silk Road/ })).toBeVisible();
+  const first = screen
+    .getByRole("button", { name: /Silk Road/ })
+    .element()
+    .getBoundingClientRect();
+  const last = screen
+    .getByRole("button", { name: /Harbor letters/ })
+    .element()
+    .getBoundingClientRect();
+  expect(first.top).toBeCloseTo(last.top, 0);
+  expect(last.right - first.left).toBeGreaterThan(first.width * 3);
+  await page.viewport(900, 800);
+  await expect.element(button("Start remake")).toBeVisible();
+  expect(button("Start remake").element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
+  await page.viewport(1440, 900);
+  await button("Start remake").click();
+  await expect.element(screen.getByRole("heading", { name: "Reference video" })).toBeVisible();
+  await button("Pro chat").click();
+  const editor = screen.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("Keep this draft");
+  await button("Video workspace").click();
+  await expect.element(screen.getByRole("heading", { name: "Reference video" })).toBeVisible();
+  await button("Pro chat").click();
+  await expect.element(editor).toHaveTextContent("Keep this draft");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+});
+
+it("retains a reference across Pro chat and dispatches one remake", async () => {
+  const initialDrafts = useComposerDraftStore.getState();
+  using _restoreDrafts = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initialDrafts, true),
+  };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("remake-switch", 1);
+  const next = threadWithHistory("remake-next", 1);
+  using _environment = installFakeEnvironment([thread, next], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  // A new draft waits for the project's workspace default before the first send.
+  using _projectFile = answerMissingProjectFile();
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  await act(() => router.navigate({ to: "/motion/$section", params: { section: "home" } }));
+  await screen.getByRole("button", { name: "Start remake", exact: true }).click();
+  await userEvent.upload(
+    screen.getByLabelText("Reference source"),
+    new File(["```videomd-timeline\n#01 0-1 | seen lake\n```"], "timeline.md"),
+  );
+  const subject = screen.getByLabelText("New subject and creative direction");
+  await subject.fill("Mountain retreat");
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  await act(() => router.navigate({ to: "/motion/$section", params: { section: "home" } }));
+  await screen.getByRole("button", { name: "Start remake", exact: true }).click();
+  await expect.element(subject).toHaveValue("Mountain retreat");
+  await expect.element(screen.getByText("timeline.md", { exact: true })).toBeVisible();
+  await checkMotionModelPicker("Generate my version");
+  screen.container.classList.add("wco");
+  style.append(".wco { --workspace-native-controls-inset: 144px; }");
+  await screen.getByRole("button", { name: "Pro chat", exact: true }).click();
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  expect(
+    screen
+      .getByRole("button", { name: "Toggle right panel", exact: true })
+      .element()
+      .getBoundingClientRect().right,
+  ).toBeLessThanOrEqual(window.innerWidth - 144);
+  await screen.getByRole("button", { name: "Video workspace", exact: true }).click();
+  await expect.element(subject).toHaveValue("Mountain retreat");
+  await userEvent.upload(
+    screen.getByLabelText("Add your media (optional)"),
+    new File([PNG], "overview.png", { type: "image/png" }),
+  );
+  const launch = vi.fn((_input: unknown) => Effect.never);
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch);
+  await screen.getByRole("button", { name: "Generate my version" }).click();
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1), { timeout: 4000 });
+  await expect.element(screen.getByTestId("composer-editor")).not.toBeVisible();
+  const request = launch.mock.calls[0]?.[0];
+  expect(request).toMatchObject({
+    modelSelection: { model: "gpt-5.5" },
+    initialMessage: { text: expect.stringContaining("Mountain retreat") },
+  });
+  expect(request).toMatchObject({ initialMessage: { text: expect.stringContaining("seen lake") } });
+});
+
+it("validates a selected Motion template and sends a completed brief with its audio", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("motion-template-send", 1);
+  const next = threadWithHistory("motion-template-next", 1);
+  using _environment = installFakeEnvironment([thread, next], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const picker = screen.getByRole("button", { name: "Select animation template" });
+  await picker.click();
+  await page.getByRole("menuitemcheckbox", { name: "Science Explainer" }).click();
+  await expect.element(screen.getByRole("textbox", { name: "Science topic" })).toBeVisible();
+  await picker.click();
+  await page.getByRole("menuitemcheckbox", { name: "Hero Profile" }).click();
+  const hero = screen.getByRole("textbox", { name: "Hero name" });
+  await expect.element(hero).toHaveAttribute("aria-required", "true");
+  await expect
+    .element(screen.getByText("Person and period → Turning point → Legacy"))
+    .toBeVisible();
+  await screen.getByText("Advanced video settings", { exact: true }).click();
+  const duration = screen.getByRole("textbox", { name: "Video duration (seconds)" });
+  const editor = screen.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Complete the template before sending.")).toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  await hero.fill("Hua Mulan");
+  await duration.fill("28.5");
+  await screen.getByRole("button", { name: "Edit template prompt" }).click();
+  const templatePrompt = page.getByRole("textbox", { name: "Template prompt", exact: true });
+  await expect.element(templatePrompt).toBeVisible();
+  expect((templatePrompt.element() as HTMLTextAreaElement).value).toContain("archive-documentary");
+  await templatePrompt.fill("Open with a newspaper headline and use two scenes.");
+  await page.getByText("Preview Agent context", { exact: true }).click();
+  await expect
+    .element(page.getByText(/Selected template: Hero Profile. Open with a newspaper headline/))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Apply to this draft" }).click();
+  await expect.element(hero).toHaveValue("Hua Mulan");
+  const story = screen.getByRole("textbox", { name: "Story focus" });
+  const initialHeight = story.element().getBoundingClientRect().height;
+  await story.fill("Show the turning point.\n".repeat(9));
+  expect(story.element().getBoundingClientRect().height).toBeGreaterThan(initialHeight);
+  const wavHeader = Uint8Array.from(
+    atob("UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA"),
+    (letter) => letter.charCodeAt(0),
+  );
+  const wav = new Uint8Array(44 + 16_000);
+  wav.set(wavHeader);
+  const header = new DataView(wav.buffer);
+  header.setUint32(4, wav.length - 8, true);
+  header.setUint32(40, wav.length - 44, true);
+  wav.fill(128, 44);
+  await userEvent.upload(
+    screen.getByLabelText("Background music file"),
+    new File([wav], "theme.wav", { type: "audio/wav" }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Replace music file" })).toBeVisible();
+  const matchMusic = screen.getByRole("checkbox", { name: "Match music duration" });
+  await matchMusic.click();
+  await expect.element(screen.getByText("2 seconds", { exact: true })).toBeVisible();
+  await matchMusic.click();
+  await expect.element(duration).toHaveValue("28.5");
+  await matchMusic.click();
+  await screen.getByRole("button", { name: "Use automatic music", exact: true }).click();
+  await expect.element(duration).toHaveValue("28.5");
+  await userEvent.upload(
+    screen.getByLabelText("Background music file"),
+    new File([wav], "theme.wav", { type: "audio/wav" }),
+  );
+  await matchMusic.click();
+  await expect.element(screen.getByText("2 seconds", { exact: true })).toBeVisible();
+  await editor.fill("Use a slower opening.");
+  await editor.fill("Show the turning point first.\nKeep the ending short.");
+  await expect.element(screen.getByRole("button", { name: "Replace music file" })).toBeVisible();
+  await expect.element(screen.getByText("2 seconds", { exact: true })).toBeVisible();
+  const draft = useComposerDraftStore
+    .getState()
+    .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  expect(draft?.mewqMotion).toMatchObject({
+    template: "hero-profile",
+    durationMode: "music",
+    musicDurationSeconds: 2,
+    fields: { heroName: "Hua Mulan", duration: "28.5" },
+  });
+  expect(draft?.files.some(({ id }) => id === draft.mewqMotion?.musicAttachmentId)).toBe(true);
+  await screen.getByRole("button", { name: "Generate video", exact: true }).click();
+  await vi.waitFor(() => {
+    const sent = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    expect(JSON.stringify(sent)).toContain("Hua Mulan");
+    expect(JSON.stringify(sent)).toContain("28.5");
+    expect(JSON.stringify(sent)).toContain("theme.wav");
+    expect(JSON.stringify(sent)).toContain("Show the turning point first.");
+    expect(JSON.stringify(sent)).toContain("Open with a newspaper headline and use two scenes.");
+  });
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
+  await screen.getByRole("button", { name: "Reuse last setup" }).click();
+  const rememberedMusic = page.getByRole("menuitemcheckbox", { name: "Remembered music" });
+  await expect.element(rememberedMusic).toHaveAttribute("aria-checked", "true");
+  await rememberedMusic.click();
+  await page.getByRole("menuitem", { name: "Apply setup" }).click();
+  await expect.element(screen.getByRole("textbox", { name: "Hero name" })).toHaveValue("");
+  await expect.element(screen.getByRole("textbox", { name: "Story focus" })).toHaveValue("");
+  await expect.element(screen.getByRole("button", { name: "Choose music file" })).toBeVisible();
+  await picker.click();
+  await page.getByRole("menuitemcheckbox", { name: "Science Explainer" }).click();
+  await expect.element(screen.getByRole("button", { name: "Choose music file" })).toBeVisible();
+  await picker.click();
+  await page.getByRole("menuitemcheckbox", { name: "Hero Profile" }).click();
+  await expect.element(screen.getByText("theme.wav", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Use automatic music", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Choose music file" })).toBeVisible();
+});
+
+it("guides first-time creation and focuses missing template fields", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 720);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("motion-first-video", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await screen.getByRole("button", { name: "New video", exact: true }).click();
+  await screen.getByRole("button", { name: "Choose template", exact: true }).click();
+  await expect
+    .element(screen.getByRole("heading", { name: "Choose a video template" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Try the sample" }).click();
+  await expect.element(page.getByRole("link", { name: "Save sample MP4" })).toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  await screen
+    .getByRole("article")
+    .filter({ hasText: "Dark Engraving" })
+    .getByRole("button", { name: "Use template", exact: true })
+    .click();
+  const guided = screen.getByRole("region", { name: "Video setup" });
+  const subject = guided.getByRole("textbox", { name: "Hero name", exact: true });
+  const generate = guided.getByRole("button", { name: "Generate video", exact: true });
+  await expect.element(subject).toBeVisible();
+  await checkMotionModelPicker("Generate video");
+  await generate.click();
+  await expect.element(subject).toHaveFocus();
+  await expect.element(subject).toHaveAttribute("aria-invalid", "true");
+  await subject.fill("Zhou Yu");
+  await generate.click();
+  await expect.element(guided.getByRole("button", { name: "Choose music file" })).toHaveFocus();
+  await guided.getByRole("button", { name: "Open advanced workspace" }).click();
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(subject).toHaveValue("Zhou Yu");
+  await guided.getByRole("button", { name: "Back to guided view" }).click();
+  await expect.element(screen.getByTestId("composer-editor")).not.toBeVisible();
+  await expect.element(subject).toHaveValue("Zhou Yu");
+  await page.viewport(420, 840);
+  await checkMotionModelPicker("Generate video");
+  await expect.element(subject).toHaveValue("Zhou Yu");
+  await expect.element(generate).toBeVisible();
+});
+
+it("reuses a prompt saved in the template community and restores the built-in version", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const key = "mewq:template-prompt:hero-profile";
+  const previous = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  using _restorePrompt = {
+    [Symbol.dispose]() {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    },
+  };
+  const thread = threadWithHistory("motion-local-template-prompt", 1);
+  using _environment = installFakeEnvironment([thread], {
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  const picker = screen.getByRole("button", { name: "Select animation template" });
+  await expect.element(picker).toBeVisible();
+  const community = { to: "/motion/$section", params: { section: "templates" } } as const;
+  await act(() => router.navigate(community));
+  const edit = () =>
+    screen.getByRole("article").filter({ hasText: "Hero Profile" }).getByRole("button", {
+      name: "Edit template prompt",
+    });
+  const prompt = page.getByRole("textbox", { name: "Template prompt", exact: true });
+  await edit().click();
+  await prompt.fill("Open with the original letters.");
+  await page.getByRole("button", { name: "Save template prompt" }).click();
+
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  await picker.click();
+  await page.getByRole("menuitemcheckbox", { name: "Hero Profile" }).click();
+  await expect.element(screen.getByText("Open with the original letters.")).toBeVisible();
+
+  await act(() => router.navigate(community));
+  await edit().click();
+  await expect.element(prompt).toHaveValue("Open with the original letters.");
+  await page.getByRole("button", { name: "Restore built-in prompt" }).click();
+  expect((prompt.element() as HTMLTextAreaElement).value).toContain("archive-documentary");
+  await page.getByRole("button", { name: "Save template prompt" }).click();
+  expect(localStorage.getItem(key)).toBeNull();
+
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  await expect.element(screen.getByText("Open with the original letters.")).toBeVisible();
+  await act(() => router.navigate(community));
+  await screen
+    .getByRole("article")
+    .filter({ hasText: "Dark Engraving" })
+    .getByRole("button", { name: "Watch sample", exact: true })
+    .click();
+  const sample = page.getByRole("dialog");
+  await expect.element(sample.getByText("Sample video · Zhou Yu at Red Cliffs")).toBeVisible();
+  await vi.waitFor(() => {
+    expect(sample.element().querySelector("video")?.duration).toBeGreaterThan(0);
+  });
+  await userEvent.keyboard("{Escape}");
+  await screen
+    .getByRole("article")
+    .filter({
+      hasText: "Dark Engraving",
+    })
+    .getByRole("button", { name: "Use template", exact: true })
+    .click();
+  await expect.element(screen.getByRole("heading", { name: "Add your content" })).toBeVisible();
+  await expect
+    .element(screen.getByText(/Fill in the template and select Generate video/))
+    .toBeVisible();
+  const subject = screen.getByRole("textbox", { name: "Hero name" });
+  const chooseMusic = screen.getByRole("button", { name: "Choose music file", exact: true });
+  const generate = screen.getByRole("button", { name: "Generate video", exact: true });
+  const preparation = screen.getByRole("region", { name: "Video setup" });
+  await expect.element(preparation.getByRole("textbox", { name: "Hero name" })).toBeVisible();
+  await expect.element(preparation.getByRole("textbox", { name: "Story focus" })).toBeVisible();
+  await expect.element(preparation.getByRole("button", { name: "Watch sample" })).toBeVisible();
+  for (const locator of [subject, chooseMusic, generate])
+    await expect.element(locator).toBeVisible();
+  for (const element of [subject.element(), chooseMusic.element(), generate.element()]) {
+    const { top, bottom, height } = element.getBoundingClientRect();
+    expect(top).toBeGreaterThan(0);
+    expect(bottom).toBeLessThanOrEqual(900);
+    expect(height).toBeGreaterThan(0);
+  }
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  await expect.element(screen.getByText("Open with the original letters.")).toBeVisible();
+});
+
+it("uses the Motion revision preference to queue a draft or send through the selected provider", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("motion-revision-send", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  const path = motionSessionDirectory(thread.id) + "/renders/";
+  using _motion = answerRpc(WS_METHODS.motionTimeline, () =>
+    Effect.succeed({
+      type: "workspace",
+      storage: { path: "/workspace/render", available: true, custom: false },
+      hasLegacyProject: false,
+      manifest: JSON.stringify({
+        title: "Motion sample",
+        source: "published",
+        masterFrames: 60,
+        masterPath: path + "master.mp4",
+        workflow: { stage: "create", revisionId: "initial" },
+        scenes: [
+          {
+            id: "archive",
+            title: "Archive",
+            caption: "Original archive",
+            startFrame: 0,
+            seconds: 2,
+            rendered: true,
+            relativePath: path + "shot.mp4",
+          },
+        ],
+      }),
+    }),
+  );
+  const settings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  };
+  __setClientSettingsForTests(settings);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const editor = screen.getByTestId("composer-editor");
+  const revise = screen.getByRole("button", { name: "Regenerate scene with Agent" });
+  const readDraft = () =>
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.prompt ?? "";
+  await expect
+    .element(screen.getByRole("button", { name: "Target video: Motion sample" }))
+    .toBeVisible();
+  await revise.click();
+  await vi.waitFor(() => expect(readDraft()).toContain("Original archive"));
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(0);
+  await act(() => __setClientSettingsForTests({ ...settings, motionAutoSendRevision: true }));
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(readDraft()).toBe(""));
+  await revise.click();
+  await vi.waitFor(() => {
+    const sent = dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0])).toContain("Original archive");
+  });
+});
+
+it("plays a chat video link, renames a new video, and sends only to the selected version", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1440, 900);
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const history = threadWithHistory("motion-video-target", 1);
+  const path = motionSessionDirectory(history.id) + "/renders/";
+  const thread = {
+    ...history,
+    items: [
+      history.items[0]!,
+      assistantItem(
+        history.id,
+        history.runs[0]!.id,
+        "motion-video-target-assistant-0",
+        1,
+        `[Rendered clip](${path}master.mp4)`,
+      ),
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    motionAutoSendRevision: false,
+  });
+  const first = { videoId: "legacy", videoRevisionId: "initial" };
+  const second = { videoId: "second-video", videoRevisionId: "second-revision" };
+  const now = "2026-01-01T00:00:00.000Z";
+  let secondTitle = "";
+  let metadataTarget: unknown;
+  using _motion = answerRpc(WS_METHODS.motionTimeline, (input) => {
+    const { action, ...target } = input as {
+      action: { type: string; title?: string };
+      videoId?: string;
+      videoRevisionId?: string;
+    };
+    if (action.type === "createVideo" || action.type === "setVideoMetadata") {
+      secondTitle = action.title ?? "";
+      if (action.type === "setVideoMetadata") metadataTarget = target;
+    }
+    if (["videoBoard", "createVideo", "setVideoMetadata"].includes(action.type)) {
+      return Effect.succeed({
+        type: "videoBoard",
+        videos: [
+          {
+            id: first.videoId,
+            title: "First video",
+            versions: [{ ...first, title: "First video", status: "ready", updatedAt: now }],
+          },
+          ...(secondTitle
+            ? [
+                {
+                  id: second.videoId,
+                  title: secondTitle,
+                  versions: [{ ...second, title: secondTitle, status: "draft", updatedAt: now }],
+                },
+              ]
+            : []),
+        ],
+        ...(action.type === "createVideo" && { selected: second }),
+      });
+    }
+    return Effect.succeed({
+      type: "workspace",
+      storage: { path: "/workspace/render", available: true, custom: false },
+      hasLegacyProject: false,
+      ...(target.videoId !== second.videoId && {
+        manifest: JSON.stringify({
+          title: "First video",
+          source: "published",
+          masterFrames: 60,
+          masterPath: path + "master.mp4",
+          workflow: { stage: "create", revisionId: "initial" },
+          scenes: [
+            {
+              id: "archive",
+              title: "Archive",
+              caption: "First video only",
+              startFrame: 0,
+              seconds: 2,
+              rendered: true,
+              relativePath: path + "shot.mp4",
+            },
+          ],
+        }),
+      }),
+    });
+  });
+  using _assets = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({
+      relativeUrl: "/mewq-samples/historical-engraving-beat.mp4",
+      expiresAt: Date.parse("2099-01-01T00:00:00Z"),
+    }),
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const editor = screen.getByTestId("composer-editor");
+  await screen.getByRole("link", { name: "master.mp4" }).click();
+  const player = page.getByRole("dialog").getByRole("button", { name: "Play master.mp4" });
+  await expect.element(player).toBeVisible();
+  const video = page.getByRole("dialog").getByLabelText("master.mp4").element() as HTMLVideoElement;
+  expect(video.controls).toBe(true);
+  await player.click();
+  await vi.waitFor(() => expect(video.currentTime).toBeGreaterThan(0));
+  await userEvent.keyboard("{Escape}");
+
+  await screen.getByRole("button", { name: "Hide Agent chat" }).click();
+  await expect.element(editor).not.toBeVisible();
+  await screen.getByRole("button", { name: "Regenerate scene with Agent" }).click();
+  await expect.element(editor).toBeVisible();
+  const openVideoPicker = () => screen.getByRole("button", { name: /Target video:/ }).click();
+  const board = page.getByRole("dialog", { name: "Conversation videos" });
+  await openVideoPicker();
+  await board.getByRole("button", { name: "New video", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New video" });
+  await dialog.getByRole("textbox", { name: "Video title" }).fill("Second video");
+  await dialog.getByRole("button", { name: "Create video" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Target video: Second video", exact: true }))
+    .toBeVisible();
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("This draft targets another video version.", { exact: true }))
+    .toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+
+  await openVideoPicker();
+  await board.getByRole("button", { name: "Rename video", exact: true }).click();
+  const rename = page.getByRole("dialog", { name: "Rename video" });
+  await rename.getByRole("textbox", { name: "Video title" }).fill("Renamed second video");
+  await rename.getByRole("button", { name: "Save", exact: true }).click();
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Target video: Renamed second video", exact: true }),
+    )
+    .toBeVisible();
+  expect(metadataTarget).toMatchObject(second);
+  await openVideoPicker();
+  const firstCard = board.getByRole("button", { name: /First video.*Ready/ });
+  await firstCard.click();
+  await expect
+    .element(screen.getByRole("button", { name: "Target video: First video", exact: true }))
+    .toBeVisible();
+  await openVideoPicker();
+  const secondCard = board.getByRole("button", { name: /Renamed second video.*Draft/ });
+  await secondCard.click();
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Target video: Renamed second video", exact: true }),
+    )
+    .toBeVisible();
+  await editor.click();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await editor.fill("Create an animation for the second video.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const sent = dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.dispatchMode.type).toBe("queue_after_active");
+    const wire = JSON.stringify(sent[0]);
+    expect(wire).toContain(`"motionVideo":${JSON.stringify(second)}`);
+    expect(wire).not.toContain("First video only");
+  });
 });
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
@@ -1113,6 +1934,7 @@ it("opening Settings without a page event closes the composer model picker and p
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    motionDeveloperMode: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-29219");

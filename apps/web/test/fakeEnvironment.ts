@@ -8,6 +8,7 @@ import {
   EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
+  MOTION_PROTOCOL_VERSION,
   NodeId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -23,6 +24,7 @@ import {
   WsRpcGroup,
   type VcsStatusStreamEvent,
   type ModelSelection,
+  type MotionTimelineCommand,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
@@ -134,6 +136,7 @@ const makeServerConfig = (
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
     shellResumeCompletionMarker: true,
+    motionProtocol: MOTION_PROTOCOL_VERSION,
   }),
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
@@ -453,6 +456,14 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
   );
 
 const handlers: Record<string, (input: never) => unknown> = {
+  [WS_METHODS.motionTimeline]: ({ cwd, action }: MotionTimelineCommand) =>
+    action.type === "read"
+      ? Effect.succeed({
+          type: "workspace",
+          storage: { path: cwd, available: true, custom: false },
+          hasLegacyProject: false,
+        })
+      : Effect.never,
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -614,6 +625,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly motionProtocol?: ServerConfig["motionProtocol"];
   },
 ): Disposable {
   threads = fixtures;
@@ -623,6 +635,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.motionProtocol !== undefined && { motionProtocol: options.motionProtocol }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

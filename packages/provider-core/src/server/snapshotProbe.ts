@@ -104,6 +104,7 @@ export interface ProviderProbeResult {
   readonly auth: ServerProviderAuth;
   readonly message?: string;
   readonly usageLimits?: ServerProviderUsageLimits;
+  readonly runtimeExecutable?: ServerProvider["runtimeExecutable"];
 }
 
 export interface ServerProviderPresentation {
@@ -336,6 +337,7 @@ export function buildServerProvider(input: {
     slashCommands: [...(input.slashCommands ?? [])],
     skills: [...(input.skills ?? [])],
     ...(input.probe.usageLimits ? { usageLimits: input.probe.usageLimits } : {}),
+    ...(input.probe.runtimeExecutable ? { runtimeExecutable: input.probe.runtimeExecutable } : {}),
     ...(versionAdvisory ? { versionAdvisory } : {}),
   };
 }

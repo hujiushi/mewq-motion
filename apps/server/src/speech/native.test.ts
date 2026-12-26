@@ -35,6 +35,51 @@ const streamingFixture = (feed: string, supportsVocabulary = false) =>
   }) };
 `)}`;
 
+it("preserves the source clock when timed inference splits oversized audio", async () => {
+  const model = await loadNativeSpeechModel(
+    "unused.gguf",
+    new AbortController().signal,
+    fixture(
+      `async (pcm, options) => {
+      if (options.timestamps !== "segment") throw new Error("Expected timed inference");
+      if (pcm.length > 16000) throw new (class InputTooLong extends Error {})();
+      return { segments: [{ t0Ms: 100, t1Ms: 450, text: String(pcm[0]) }] };
+    }`,
+      2000,
+    ),
+  );
+  try {
+    const pcm = new Float32Array(32000);
+    pcm.fill(0.25, 0, 16000);
+    pcm.fill(0.5, 16000);
+    await expect(model.transcribeSegments(pcm, { language: "zh" })).resolves.toEqual([
+      { t0Ms: 100, t1Ms: 450, text: "0.25" },
+      { t0Ms: 1100, t1Ms: 1450, text: "0.5" },
+    ]);
+  } finally {
+    await model.dispose();
+  }
+});
+
+it("uses long narration pauses to separate subtitle cues without removing time", async () => {
+  const model = await loadNativeSpeechModel(
+    "unused.gguf",
+    new AbortController().signal,
+    fixture("async (pcm) => ({ segments: [{ t0Ms: 0, t1Ms: pcm.length / 16, text: 'cue' }] })"),
+  );
+  try {
+    const pcm = new Float32Array(16000 * 3);
+    pcm.fill(0.3, 0, 16000);
+    pcm.fill(0.3, 32000);
+    await expect(model.transcribeSegments(pcm, {})).resolves.toEqual([
+      { t0Ms: 0, t1Ms: 1100, text: "cue" },
+      { t0Ms: 1900, t1Ms: 3000, text: "cue" },
+    ]);
+  } finally {
+    await model.dispose();
+  }
+});
+
 it("returns transcription from an isolated process and disposes it", async () => {
   const model = await loadNativeSpeechModel(
     "unused.gguf",

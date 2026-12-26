@@ -183,6 +183,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.motionTimeline]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsEnsureScratch]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
@@ -318,6 +319,36 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (method === WS_METHODS.motionTimeline) {
+    const action = (
+      payload as { action?: { type?: string; settings?: { directory?: string } } } | null
+    )?.action;
+    if (action?.type === "videoLibrary")
+      return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+    if (
+      action?.type === "read" ||
+      action?.type === "audioAnalysis" ||
+      action?.type === "storageSettings" ||
+      action?.type === "exportStatus" ||
+      action?.type === "personalTemplates" ||
+      action?.type === "styleKits" ||
+      action?.type === "exportStyleKit" ||
+      action?.type === "videoBoard" ||
+      action?.type === "readDelivery"
+    )
+      return [AuthFilesystemReadScope];
+    if (
+      action?.type === "setStorageDirectory" ||
+      action?.type === "moveStorage" ||
+      action?.type === "importStyleKit" ||
+      action?.type === "deleteStyleKit" ||
+      action?.type === "setEntitlement" ||
+      (action?.type === "startExport" && action.settings?.directory !== undefined)
+    ) {
+      return [AuthFilesystemWriteScope, AuthFilesystemReadScope, AuthSettingsWriteScope];
+    }
+    return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }
@@ -326,6 +357,7 @@ const requiredScopesForRpcCall = (
     return [
       resource._tag === "workspace-file" ||
       resource._tag === "media-file" ||
+      resource._tag === "motion-template-media" ||
       resource._tag === "draft-workspace-file" ||
       (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
         ? AuthFilesystemReadScope

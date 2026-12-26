@@ -83,6 +83,35 @@ function project(id: string): Project {
   };
 }
 
+function withClientSettings(patch: Partial<typeof DEFAULT_CLIENT_SETTINGS>) {
+  const previous = getClientSettings();
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...patch });
+  return {
+    [Symbol.dispose]: () => __setClientSettingsForTests(previous),
+  };
+}
+
+describe("creator sidebar default", () => {
+  it("keeps MotionSidebar on thread routes when developer mode is disabled", async () => {
+    using _settings = withClientSettings({ motionDeveloperMode: false });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    await expect.element(screen.getByRole("button", { name: "New video", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Home", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Template center", exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "My videos", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "New thread", exact: true }))
+      .not.toBeInTheDocument();
+  });
+});
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
@@ -95,6 +124,7 @@ describe("sidebar header new thread", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
+      motionDeveloperMode: true,
       boringSidebarEnabled: scenario.mode === "boring",
     });
     const projects = [project("active"), project("idle")].slice(0, scenario.count);
@@ -118,6 +148,7 @@ describe("sidebar header new thread", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/local/thread-0" },
     );
 
     await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
@@ -140,7 +171,11 @@ describe("sidebar project folder new thread", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      motionDeveloperMode: true,
+      boringSidebarEnabled: true,
+    });
     const primary = EnvironmentId.make("local");
     const dev1 = EnvironmentId.make("dev1");
     const repositoryIdentity = {
@@ -186,6 +221,7 @@ describe("sidebar project folder new thread", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/dev1/dev1-thread" },
     );
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
@@ -201,7 +237,7 @@ describe("sidebar numbered jumps", () => {
     stack.defer(() => useComposerDraftStore.setState(initial, true));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, motionDeveloperMode: true });
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const web = project("web");
     vi.mocked(useProjects).mockReturnValue([web]);
@@ -229,6 +265,7 @@ describe("sidebar numbered jumps", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/local/thread-0" },
     );
     const draftRow = screen.getByTestId("sidebar-draft-row");
     await expect.element(draftRow).toBeInTheDocument();
@@ -267,6 +304,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
+    using _settings = withClientSettings({ motionDeveloperMode: true });
     using stack = new DisposableStack();
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
@@ -303,6 +341,7 @@ describe("sidebar render isolation", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/local/thread-0" },
     );
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
@@ -342,6 +381,7 @@ describe("sidebar thread rename", () => {
   it.each(["{Enter}", "{Tab}"])(
     "ending an untouched rename with %s keeps a title that arrived while it was open",
     async (finish) => {
+      using _settings = withClientSettings({ motionDeveloperMode: true });
       const activeProject = project("active");
       const routeThreadRef: ScopedThreadRef = {
         environmentId: activeProject.environmentId,
@@ -375,7 +415,7 @@ describe("sidebar thread rename", () => {
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </SidebarProvider>
       );
-      await using screen = await render(tree());
+      await using screen = await render(tree(), { router: "/local/thread-0" });
       await userEvent.dblClick(screen.getByText("Fix the login redirect").first());
       const input = screen.getByRole("textbox", { name: "Thread title" });
       await expect.element(input).toHaveValue("Fix the login redirect");
@@ -393,6 +433,7 @@ describe("sidebar thread rename", () => {
 describe("sidebar thread click", () => {
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {
+    using _settings = withClientSettings({ motionDeveloperMode: true });
     const activeProject = project("active");
     const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
     const routeThreadRef: ScopedThreadRef = {
@@ -443,6 +484,7 @@ describe("sidebar thread click", () => {
 
 describe("sidebar thread menu", () => {
   it("tells the menu whether the keyboard opened it", async () => {
+    using _settings = withClientSettings({ motionDeveloperMode: true });
     const activeProject = project("active");
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
@@ -467,6 +509,7 @@ describe("sidebar thread menu", () => {
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/local/thread-0" },
     );
     const row = screen.getByText("Thread 0").first();
     await expect.element(row).toBeInTheDocument();
@@ -482,6 +525,7 @@ describe("sidebar thread menu", () => {
 
 describe("sidebar settled pagination", () => {
   it("keeps the viewport in place when showing more settled threads", async () => {
+    using _settings = withClientSettings({ motionDeveloperMode: true });
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -546,6 +590,7 @@ describe("sidebar settled pagination", () => {
       >
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
+      { router: "/local/thread-100" },
     );
     const shelf = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-row="shelf:settled"]',

@@ -1,4 +1,7 @@
 import { startFileDrag } from "./methods/fileDrag.ts";
+import { makeMotionDeepMethods } from "./methods/motionDeep.ts";
+import { makeMotionSurveyMethod } from "./methods/motionSurvey.ts";
+import { makeMotionLicenseMethod } from "./methods/motionLicense.ts";
 import * as Effect from "effect/Effect";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
@@ -180,6 +183,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);
+  yield* ipc.handle(yield* makeMotionSurveyMethod);
+  const deep = yield* makeMotionDeepMethods;
+  yield* ipc.handle(deep.analyze);
+  yield* ipc.handle(deep.cancel);
+  yield* ipc.handle(deep.open);
+  yield* ipc.handle(yield* makeMotionLicenseMethod);
   yield* ipc.handle(getCliCommandState);
   yield* ipc.handle(installCliCommand);
   yield* ipc.handle(uninstallCliCommand);

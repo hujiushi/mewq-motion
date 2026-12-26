@@ -6,6 +6,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { parseLookReply, referenceForRun, type MotionLook } from "../motion/motionLooks";
+import { MewqLookReply } from "../motion/MewqLookControls";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
@@ -13,7 +15,11 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import {
+  readResponseSubagents,
+  useAssistantMessageText,
+  useQuietThreadVisibleTurnItems,
+} from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -24,6 +30,12 @@ import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+
+function TimelineLook({ look, runId }: { look: MotionLook; runId: ChatMessage["runId"] }) {
+  const ctx = use(TimelineRowCtx);
+  const rows = useQuietThreadVisibleTurnItems(ctx.threadRef);
+  return <MewqLookReply look={look} snapshot={referenceForRun(rows, runId)} />;
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -36,6 +48,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+  const styleReply = row.message.streaming ? null : parseLookReply(messageText);
 
   return (
     <>
@@ -50,7 +63,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
-              text={messageText}
+              text={styleReply?.text ?? messageText}
               renderInsights
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
@@ -68,6 +81,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onImageExpand={ctx.onImageExpand}
             />
           </AssistantCitationSource>
+          {styleReply && <TimelineLook look={styleReply.look} runId={row.message.runId} />}
         </div>
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">

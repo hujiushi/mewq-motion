@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -83,6 +84,7 @@ export function ComposerControlsBar(props: {
   keybindings: ChatComposerProps["keybindings"];
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
+  motionModelHost?: HTMLElement | null;
   modelPickerOpen: boolean;
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
@@ -216,6 +218,7 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
+        props.motionModelHost && "w-full",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
@@ -248,7 +251,7 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
-  return showProviderUnavailable ? (
+  const modelControl = showProviderUnavailable ? (
     <ComposerControl
       type="button"
       disabled={!providerSetupInstanceId}
@@ -264,9 +267,15 @@ export function ComposerControlsBar(props: {
       {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
     </ComposerControl>
   ) : (
+    composerModelPicker
+  );
+  const modelTrigger = props.motionModelHost
+    ? createPortal(modelControl, props.motionModelHost)
+    : modelControl;
+  if (showProviderUnavailable) return modelTrigger;
+  return (
     <>
-      {composerModelPicker}
-
+      {modelTrigger}
       <>
         {restingBlockDefs.map((def, index) => {
           const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;

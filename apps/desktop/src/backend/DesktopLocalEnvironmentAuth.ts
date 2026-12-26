@@ -17,6 +17,8 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 
+// Allow the manager's three-minute cold start plus recovery, but bound the serialized IPC wait.
+const INITIAL_BACKEND_WAIT = Duration.minutes(4);
 // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
 const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
 const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
@@ -83,9 +85,13 @@ export const make = Effect.gen(function* () {
 
         const instances = yield* pool.list;
         const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
-        if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
+        if (primary === undefined) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+        const ready = yield* primary
+          .waitForReady(INITIAL_BACKEND_WAIT)
+          .pipe(Effect.withSpan("DesktopLocalEnvironmentAuth.waitForBackend"));
+        if (!ready) return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         const configOption = yield* primary.currentConfig;
         if (Option.isNone(configOption)) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
@@ -124,6 +130,7 @@ export const make = Effect.gen(function* () {
             schedule: Schedule.spaced(BOOTSTRAP_TRANSIENT_RETRY_INTERVAL),
           }),
           Effect.timeout(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT),
+          Effect.withSpan("DesktopLocalEnvironmentAuth.exchange"),
           Effect.mapError((cause) =>
             cause._tag === "DesktopLocalEnvironmentAuthBackendNotConfiguredError"
               ? cause

@@ -1401,6 +1401,40 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
+    "finds an installed Codex desktop CLI after PATH and honors explicit binaries",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const localAppData = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-desktop-" });
+        const root = path.join(localAppData, "OpenAI", "Codex", "bin");
+        const complete = path.join(root, "c38161ad8494f88c");
+        const incomplete = path.join(root, "ffffffffffffffff");
+        const desktopExecutable = path.join(complete, "codex.exe");
+        const pathExecutable = path.join(localAppData, "codex.EXE");
+        const explicitExecutable = path.join(localAppData, "missing", "codex.exe");
+        yield* fs.makeDirectory(complete, { recursive: true });
+        yield* fs.makeDirectory(incomplete);
+        yield* fs.writeFileString(desktopExecutable, "codex");
+        yield* fs.writeFileString(path.join(complete, "codex-code-mode-host.exe"), "host");
+        yield* fs.writeFileString(path.join(incomplete, "codex.exe"), "incomplete");
+        yield* fs.writeFileString(pathExecutable, "path");
+
+        const env = { PATH: "", LOCALAPPDATA: localAppData };
+        const spawn = (command: string, PATH = "") =>
+          resolveSpawnCommand(command, ["app-server"], { env: { ...env, PATH } });
+        expect(yield* spawn("codex")).toEqual({
+          command: desktopExecutable,
+          args: ["app-server"],
+          shell: false,
+        });
+        expect(yield* resolveCommandPath("codex", { env })).toBe(desktopExecutable);
+        expect((yield* spawn("codex", localAppData)).command).toBe(pathExecutable);
+        expect((yield* spawn(explicitExecutable)).command).toBe(explicitExecutable);
+      }),
+  );
+
+  it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
     "runs the executable behind an npm shim directly when asked",
     () =>
       Effect.gen(function* () {

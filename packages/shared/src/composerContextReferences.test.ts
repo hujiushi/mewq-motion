@@ -13,6 +13,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextHref,
   isImageReferencesOnly,
+  mewqMotionWorkflowRecord,
   parseComposerContextHref,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
@@ -133,6 +134,136 @@ describe("attachment-only bootstrap prompts", () => {
 });
 
 describe("provider projection", () => {
+  it("binds the historical beat skill and reserves music and scene timing for the real track", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Create a video",
+      records: [
+        mewqMotionWorkflowRecord({
+          template: "historical-engraving-beat",
+          templateSkill: "Use verified primary sources.",
+          fields: { heroName: "Zhou Yu" },
+          musicAttachmentId: "beat-score",
+          musicDurationSeconds: 9,
+        }),
+        {
+          version: 1,
+          kind: "file",
+          contextId: toKindScopedComposerContextId("file", "beat-score"),
+          label: "score.wav",
+          attachmentId: "verified-bgm",
+          name: "score.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 64,
+        },
+      ],
+    });
+    expect(projected).toContain("mewq_motion_inspect_style_kit");
+    expect(projected).toContain("mewq_motion_analyze_beats");
+    expect(projected).toContain("mewq_motion_render_episode");
+    expect(projected).toContain("qaReport");
+    expect(projected).toContain("mewq_motion_prepare_engraving");
+    expect(projected).toContain("Use verified primary sources.");
+    expect(projected).toContain("beats.json");
+    expect(projected).toContain("Preserve the supplied soundtrack");
+    expect(projected).not.toContain("left background music on automatic");
+    expect(projected).not.toContain("executable MewQ HyperFrames storyboard starter is");
+  });
+
+  it("uses the edited template prompt and keeps publication available", () => {
+    const templatePrompt = "以报纸头版开场。\n只用两幕，每幕给一个可核实的事实。";
+    const projected = projectComposerContextForProvider({
+      text: "Create a video",
+      records: [
+        mewqMotionWorkflowRecord({
+          template: "hero-profile",
+          templatePrompt,
+          fields: { heroName: "Mulan", duration: "12", ratio: "9:16" },
+        }),
+      ],
+    });
+    expect(projected).toContain(JSON.stringify(templatePrompt).slice(1, -1));
+    expect(projected).not.toContain("Use an archive-documentary visual style");
+    expect(projected).toContain("Adapt the scene count and timing to the edited template");
+    expect(projected).toContain("mewq_motion_publish");
+  });
+
+  it("projects validated template fields, a renderable starter, and the chosen audio attachment", () => {
+    const record = mewqMotionWorkflowRecord({
+      template: "hero-profile",
+      fields: {
+        heroName: "Mulan",
+        duration: "18.5",
+        ratio: "9:16",
+      },
+      musicAttachmentId: "picked-music",
+    });
+    const projected = projectComposerContextForProvider({
+      text: "Create a video",
+      records: [
+        record,
+        {
+          version: 1,
+          kind: "file",
+          contextId: toKindScopedComposerContextId("file", "picked-music"),
+          label: "theme.wav",
+          attachmentId: "verified-bgm",
+          name: "theme.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 64,
+        },
+      ],
+    });
+    expect(projected).toContain("Hero Profile");
+    expect(projected).toContain("Mulan");
+    expect(projected).toContain("18.5");
+    expect(projected).toContain("9:16");
+    expect(projected).toContain("mewq_motion_inspect_style_kit");
+    expect(projected).toContain('kitId=\\"hero-profile\\"');
+    expect(projected).toContain("mewq_motion_render_episode");
+    expect(projected).toContain("person-and-period");
+    expect(projected).toContain("theme.wav");
+    expect(projected).toContain("mewq_motion_render");
+    expect(projected).not.toContain("left background music on automatic");
+  });
+
+  it("instructs dual-ratio companionRatio and same-token cover rendering when enabled", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Create dual ratio video",
+      records: [
+        mewqMotionWorkflowRecord({
+          template: "science-explainer",
+          fields: { topic: "Rainbows", duration: "20", ratio: "16:9", dualRatio: true },
+          delivery: { cover: true, copy: true, coverRatio: "3:4" },
+        }),
+      ],
+    });
+    expect(projected).toContain('kitId=\\"science-explainer\\"');
+    expect(projected).toContain('companionRatio=\\"9:16\\"');
+    expect(projected).toContain('coverRatio=\\"3:4\\"');
+    expect(projected).toContain("mewq_motion_render_cover");
+  });
+
+  it("adds only the bundled MewQ workflow to provider input, without changing the draft text", () => {
+    const draft = "Make a film about a harbor";
+    const projected = projectComposerContextForProvider({
+      text: draft,
+      records: [
+        {
+          version: 1,
+          kind: "mewq-motion-workflow",
+          contextId: ctx("mewq_motion_workflow"),
+          label: "MewQ Motion",
+          payload: { template: "harbor-letters", injected: "user-supplied override" },
+        },
+      ],
+    });
+    expect(draft).toBe("Make a film about a harbor");
+    expect(projected).toContain(draft);
+    expect(projected).toContain("mewq_motion_publish");
+    expect(projected).toContain("Harbor Letters");
+    expect(projected).not.toContain("user-supplied override");
+  });
+
   const terminal: ComposerContextRecord = {
     version: 1,
     contextId: ctx("ctx_t"),

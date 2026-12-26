@@ -152,6 +152,12 @@ export class SpeechService extends Context.Service<
       pcmBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
     ) => Effect.Effect<string, SpeechError>;
+    readonly transcribeLocalSegments: (
+      pcm: Float32Array,
+      modelId: string,
+      language: string,
+      prompt?: string,
+    ) => Effect.Effect<readonly import("./native.ts").NativeSpeechSegment[], SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
     ) => Effect.Effect<SpeechStream, SpeechError, Scope.Scope>;
@@ -898,6 +904,57 @@ const make = Effect.gen(function* () {
     models: readModels,
     prepareModel,
     transcribe,
+    transcribeLocalSegments: Effect.fn("SpeechService.transcribeLocalSegments")(
+      function* (pcm, modelId, language, prompt) {
+        const operation = "local subtitle transcription";
+        const settings = yield* readSettings(operation);
+        return yield* exclusive(
+          operation,
+          Effect.gen(function* () {
+            yield* requireSupported;
+            const definition = getSpeechModel(modelId);
+            if (!definition) return yield* new SpeechModelNotFoundError({ modelId });
+            const modelPath = yield* store
+              .download(definition)
+              .pipe(Effect.mapError((cause) => speechError("subtitle model download", cause)));
+            const load = (acceleration: string) =>
+              attempt("subtitle model preparation", (signal) =>
+                loadModel(
+                  modelPath,
+                  definition,
+                  AbortSignal.any([signal, lifetime.signal]),
+                  acceleration,
+                ),
+              );
+            const infer = (inference: LoadedModel) =>
+              attempt(operation, async (signal) => {
+                const abort = () => dropModel(inference);
+                signal.addEventListener("abort", abort, { once: true });
+                try {
+                  const hint = nativeSpeechLanguage(inference.languages, language);
+                  return await inference.transcribeSegments(pcm, {
+                    ...(hint && { language: hint }),
+                    ...(prompt && { prompt }),
+                  });
+                } catch (cause) {
+                  dropModel(inference);
+                  throw cause;
+                } finally {
+                  signal.removeEventListener("abort", abort);
+                }
+              });
+            const loaded = yield* load(settings.speechAcceleration);
+            return yield* infer(loaded).pipe(
+              Effect.catch((error) =>
+                canRetryOnCpu(settings.speechAcceleration, loaded)
+                  ? load("cpu").pipe(Effect.flatMap(infer))
+                  : Effect.fail(error),
+              ),
+            );
+          }),
+        );
+      },
+    ),
     startStream: Effect.fn("SpeechService.startStream")(function* (options) {
       const session = yield* Scope.fork(yield* Effect.scope);
       return yield* openStream(options).pipe(

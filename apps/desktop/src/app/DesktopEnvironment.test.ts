@@ -60,16 +60,47 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("keeps implicit development state separate from production state", () =>
+  it.effect("isolates MewQ state from the installed T3 Code home", () =>
     Effect.gen(function* () {
       const development = yield* makeEnvironment(
         {},
-        { VITE_DEV_SERVER_URL: "http://localhost:5173" },
+        { VITE_DEV_SERVER_URL: "http://localhost:5173", T3CODE_HOME: "/Users/alice/.t3" },
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.mewq-motion/dev");
+      assert.equal(production.stateDir, "/Users/alice/.mewq-motion/userdata");
+      assert.equal(development.appUserModelId, "com.mewq.motion.dev");
+      assert.equal(production.appUserModelId, "com.mewq.motion");
+    }),
+  );
+
+  it.effect("uses an explicitly configured MewQ home for isolated smoke tests", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment(
+        {},
+        { MEWQ_MOTION_HOME: "/test/mewq", VITE_DEV_SERVER_URL: "http://localhost:5173" },
+      );
+
+      assert.equal(environment.baseDir, "/test/mewq");
+      assert.equal(environment.stateDir, "/test/mewq/userdata");
+    }),
+  );
+
+  it.effect("only launches a watched backend bundle in an unpackaged development app", () =>
+    Effect.gen(function* () {
+      const env = {
+        VITE_DEV_SERVER_URL: "http://localhost:5173",
+        T3CODE_DESKTOP_DEV_BACKEND_ENTRY: "/repo/apps/server/.electron-runtime/backend-dev/bin.mjs",
+      };
+      const development = yield* makeEnvironment({ platform: "win32" }, env);
+      const packaged = yield* makeEnvironment({ platform: "win32", isPackaged: true }, env);
+
+      assert.equal(development.backendEntryPath, env.T3CODE_DESKTOP_DEV_BACKEND_ENTRY);
+      assert.equal(
+        packaged.backendEntryPath,
+        `${defaultInput.resourcesPath}/server.asar/apps/server/dist/bin.mjs`,
+      );
     }),
   );
 });

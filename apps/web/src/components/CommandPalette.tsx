@@ -928,6 +928,9 @@ function OpenCommandPaletteDialog(props: {
             contextualProjectIsEligible
               ? contextualProjectRef
               : scopeProjectRef(project.environmentId, project.id),
+            props.openIntent?.kind === "new-thread-in" && props.openIntent.freshDraft
+              ? { freshDraft: true }
+              : undefined,
           );
         },
       });

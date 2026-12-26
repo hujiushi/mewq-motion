@@ -1,6 +1,21 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
+import { LocalEditor } from "./motion/LocalEditor";
+import { ClapperboardIcon, MessagesSquareIcon } from "lucide-react";
+import { MewqStoryboardPanel, type MotionEditorMode } from "./motion/MewqStoryboardPanel";
+import { parseLookReply, referenceForRun } from "./motion/motionLooks";
+import { MewqLookReply } from "./motion/MewqLookControls";
+import { motionReviewers, withMotionReview } from "./motion/motionReviewer";
+import { motionCreationProgress } from "./motion/motionCreationProgress";
+import {
+  defaultMotionVideoTarget,
+  isSameMotionVideoTarget,
+  readMotionVideoMode,
+  readMotionVideoSelection,
+  saveMotionVideoSelection,
+} from "./motion/motionVideoSelection";
+import { Button } from "./ui/button";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { draftSupportedRuntimeModes } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -141,6 +156,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  Suspense,
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
@@ -262,7 +278,10 @@ import {
   DraftId,
 } from "../composerDraftStore";
 import { type TerminalContextDraft } from "../lib/terminalContext";
-import { collectInlineContextIds } from "../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  stripInlineContextReferences,
+} from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQueryRefresh } from "../state/query";
@@ -469,6 +488,14 @@ const ignoreComposerFocus = () => {};
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
+  const [motionPanelOpen, setMotionPanelOpen] = useState(true);
+  const [motionModelHost, setMotionModelHost] = useState<HTMLDivElement | null>(null);
+  const [motionReview, setMotionReview] = useState<{ scope: string; key: string } | null>(null);
+  const [motionSetupHost, setMotionSetupHost] = useState<HTMLDivElement | null>(null);
+  const wideMotionWorkspace = useMediaQuery("lg");
+  const [motionView, setMotionView] = useState<{ key: string; mode: MotionEditorMode } | null>(
+    null,
+  );
   const {
     environmentId,
     threadId,
@@ -486,6 +513,49 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const launch = useLocation({ select: (location) => location.state.motionLaunch });
+  const [studio, setStudio] = useState(() => ({
+    key: routeThreadKey,
+    launch: embedded ? undefined : launch,
+    chat: !embedded && launch === "chat",
+  }));
+  if (studio.key !== routeThreadKey) {
+    setStudio({
+      key: routeThreadKey,
+      launch: embedded ? undefined : launch,
+      chat: !embedded && launch === "chat",
+    });
+  }
+  const localEditor = studio.launch === "edit" || studio.launch === "grade" ? studio.launch : null;
+  const [selectedMotionVideo, setSelectedMotionVideo] = useState<{
+    key: string;
+    target: import("@t3tools/contracts").MotionVideoTarget | undefined;
+  }>(() => ({ key: routeThreadKey, target: readMotionVideoSelection(routeThreadRef) }));
+  if (selectedMotionVideo.key !== routeThreadKey) {
+    setSelectedMotionVideo({
+      key: routeThreadKey,
+      target: readMotionVideoSelection(routeThreadRef),
+    });
+  }
+  const motionTarget =
+    selectedMotionVideo.key === routeThreadKey ? selectedMotionVideo.target : undefined;
+  const motionCreationKey = JSON.stringify([routeThreadKey, motionTarget]);
+  const [motionCreationPhase, setMotionCreationPhase] = useState<{
+    key: string;
+    phase: "preparing" | "producing" | "preview";
+  }>();
+  const [expandedMotionPreviewKey, setExpandedMotionPreviewKey] = useState<string | null>(null);
+  const focusSubmittedMotion = useStableCallback(() =>
+    setExpandedMotionPreviewKey(motionCreationKey),
+  );
+  const reportMotionCreationPhase = useStableCallback(
+    (phase: "preparing" | "producing" | "preview") =>
+      setMotionCreationPhase((current) =>
+        current?.key === motionCreationKey && current.phase === phase
+          ? current
+          : { key: motionCreationKey, phase },
+      ),
+  );
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -618,6 +688,7 @@ export default function ChatView(props: ChatViewProps) {
     return ids;
   })();
   const settings = useEnvironmentSettings(environmentId);
+  const developerMode = useClientSettings((clientSettings) => clientSettings.motionDeveloperMode);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
@@ -659,6 +730,17 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
   });
+  const motionTemplateSelected = useComposerDraftStore((store) => {
+    const selection = store.getComposerDraft(composerDraftTarget)?.mewqMotion;
+    return Boolean(selection?.template || selection?.personalTemplate);
+  });
+  const firstVideoDraft = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.mewqMotion?.firstVideo === true,
+  );
+  const [advancedMotionKey, setAdvancedMotionKey] = useState<string | null>(null);
+  const toggleMotionAdvanced = useStableCallback(() =>
+    setAdvancedMotionKey((current) => (current === motionCreationKey ? null : motionCreationKey)),
+  );
   const referencedThreadContexts = useComposerDraftStore(
     useShallow((store) => {
       const draft = store.getComposerDraft(composerDraftTarget);
@@ -1914,6 +1996,7 @@ export default function ChatView(props: ChatViewProps) {
           reportedModelSelection,
         );
   const showComposerContextStrip =
+    developerMode &&
     !embedded &&
     shouldShowComposerContextStrip({
       isDraftHeroState,
@@ -1979,6 +2062,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const motionAutoSendRevision = useClientSettings((settings) => settings.motionAutoSendRevision);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -3128,6 +3212,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
+    motionTarget,
     routeThreadKey,
     currentRouteThreadKeyRef,
     draftId,
@@ -3215,6 +3300,111 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
+  const [remakeKey, setRemakeKey] = useState<string | null>(null);
+  const finishReferenceUpload = useStableCallback(
+    (key: string, prompt: string, count: number, ready: boolean) => {
+      const release = () => setRemakeKey((active) => (active === key ? null : active));
+      if (key !== routeThreadKey) {
+        release();
+        return;
+      }
+      const composer = composerRef.current;
+      const current = composer?.getSendContext();
+      if (
+        ready &&
+        composer &&
+        current &&
+        stripInlineContextReferences(current.prompt).trim() === prompt.trim() &&
+        current.files.length + current.images.length === count &&
+        !composer.hasPendingAttachments() &&
+        !current.answeringPendingUserInput &&
+        !activePendingUserInput &&
+        !pendingApprovals.length &&
+        !isSendBusy &&
+        !canInterruptRunningThread &&
+        !queuedRunEdit.isEditing &&
+        !isRevertingCheckpoint
+      ) {
+        void onComposerSendStable().finally(release);
+      } else {
+        release();
+        setStudio({ key: routeThreadKey, launch: undefined, chat: true });
+        scheduleComposerFocusStable();
+      }
+    },
+  );
+  const queueMotionInstruction = useStableCallback(
+    (instruction: string, kind?: "revision" | "generate", files: readonly File[] = []) => {
+      if (queuedRunEdit.isEditing) {
+        toastManager.add({ type: "warning", title: gt("Cancel editing queued message") });
+        return;
+      }
+      const composer = composerRef.current;
+      const context = composer?.getSendContext();
+      const target = motionTarget ?? defaultMotionVideoTarget;
+      const drafts = useComposerDraftStore.getState();
+      const existingTarget = drafts.getComposerDraft(composerDraftTarget)?.motionInstructionTarget;
+      if (existingTarget && !isSameMotionVideoTarget(existingTarget, target)) {
+        toastManager.add({
+          type: "warning",
+          title: gt("This draft targets another video version."),
+          description: gt("Switch back to that version or clear the message to start a new task."),
+        });
+        return;
+      }
+      const sendImmediately =
+        (kind === "generate" || (kind === "revision" && motionAutoSendRevision === true)) &&
+        !isSendBusy &&
+        !composer?.hasPendingAttachments() &&
+        context !== undefined &&
+        !context.prompt.trim() &&
+        !composerHasNonPromptContent &&
+        !pendingApprovals.length &&
+        !activePendingUserInput &&
+        !canInterruptRunningThread &&
+        !queuedRunEdit.isEditing;
+      if (!composer?.insertTextAtEnd(instruction, { ensureLeadingBoundary: true })) return;
+      drafts.setMotionInstructionTarget(composerDraftTarget, target);
+      setExpandedMotionPreviewKey(null);
+      if (motionView?.key === activeThreadKey && motionView.mode === "reference") {
+        setAdvancedMotionKey(sendImmediately ? null : motionCreationKey);
+      }
+      setMotionView({ key: routeThreadKey, mode: "create" });
+      if (
+        kind === "generate" ||
+        motionView?.mode === "reference" ||
+        studio.launch === "reference"
+      ) {
+        setStudio({
+          key: routeThreadKey,
+          launch: undefined,
+          chat: !sendImmediately,
+        });
+      }
+      if (files.length) {
+        if (sendImmediately) setRemakeKey(routeThreadKey);
+        const message = composer.getSendContext().prompt;
+        void composer
+          .attachMotionFiles?.([...files])
+          .then((inserted) => {
+            finishReferenceUpload(
+              routeThreadKey,
+              message,
+              files.length,
+              sendImmediately && inserted === true,
+            );
+          })
+          .catch(() => {
+            finishReferenceUpload(routeThreadKey, message, files.length, false);
+            toastManager.add({
+              type: "error",
+              title: gt("Check your attachments before sending."),
+            });
+          });
+      } else if (sendImmediately) void onComposerSendStable();
+      else scheduleComposerFocusStable();
+    },
+  );
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3496,7 +3686,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
-    terminalAvailable: activeProject !== null,
+    terminalAvailable: Boolean(terminalUiState.terminalOpen),
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
@@ -3517,8 +3707,19 @@ export default function ChatView(props: ChatViewProps) {
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const motionWorkspace =
+    !localEditor &&
+    (motionPanelOpen || firstVideoDraft) &&
+    (!rightPanelPresent || studio.chat) &&
+    activeThreadRef &&
+    !embedded &&
+    activeWorkspaceRoot &&
+    !activeProjectIsScratch
+      ? { threadRef: activeThreadRef, cwd: activeWorkspaceRoot }
+      : null;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
+      className={motionWorkspace ? "lg:static lg:mr-2 lg:shrink-0" : undefined}
       showMaximizeControl={!shouldUsePlanSidebarSheet}
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
@@ -3534,10 +3735,84 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const motionMode =
+    motionView?.key === activeThreadKey
+      ? motionView.mode
+      : studio.launch === "reference"
+        ? "reference"
+        : motionTarget
+          ? readMotionVideoMode(routeThreadRef)
+          : "create";
+  const proChat = studio.chat || Boolean(activePendingApproval || activePendingUserInput);
+  const lastResponse =
+    motionWorkspace && !proChat && motionMode === "create" ? timelineMessages.at(-1) : undefined;
+  const lookReply =
+    lastResponse?.role === "assistant" && !lastResponse.streaming
+      ? parseLookReply(lastResponse.text)
+      : null;
+  const fullMotion =
+    !proChat &&
+    (Boolean(localEditor) ||
+      (motionWorkspace !== null && (motionMode !== "create" || remakeKey === routeThreadKey)));
+  const canExpandMotionPreview =
+    motionWorkspace !== null &&
+    motionMode === "create" &&
+    (!wideMotionWorkspace ||
+      (motionCreationPhase?.key === motionCreationKey &&
+        motionCreationPhase.phase === "preview")) &&
+    !activePendingApproval &&
+    !activePendingUserInput;
+  const expandedMotionPreview =
+    !proChat && canExpandMotionPreview && expandedMotionPreviewKey === motionCreationKey;
+  const guidingFirstVideo =
+    motionWorkspace !== null &&
+    !isServerThread &&
+    firstVideoDraft &&
+    motionTemplateSelected &&
+    motionMode === "create" &&
+    composerMounted &&
+    !rightPanelMaximized &&
+    !activePendingApproval &&
+    !activePendingUserInput;
+  const advancedMotion = advancedMotionKey === motionCreationKey;
+  const focusMotionSetup = !proChat && guidingFirstVideo && !advancedMotion;
+  const showMotionSetup =
+    !proChat &&
+    motionWorkspace !== null &&
+    (wideMotionWorkspace || focusMotionSetup) &&
+    !fullMotion &&
+    composerMounted &&
+    !queuedRunEdit.isEditing &&
+    !activePendingApproval &&
+    !activePendingUserInput;
+  const modelSlot = (
+    <div
+      ref={setMotionModelHost}
+      data-motion-model=""
+      className="flex min-w-0 max-w-full flex-auto items-center rounded-lg border border-border bg-background px-1 empty:hidden"
+    />
+  );
+  const referencePicker = !proChat && motionMode === "reference";
+  const reviewScope = JSON.stringify([routeThreadKey, activeProviderInstanceId]);
+  const reviewers =
+    developerMode && referencePicker
+      ? motionReviewers(providerInstanceEntries, activeProviderInstanceId)
+      : [];
+  const reviewer =
+    motionReview?.scope === reviewScope
+      ? reviewers.find((item) => item.key === motionReview.key)
+      : undefined;
+  const creationPicker = !proChat && guidingFirstVideo;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        !embedded &&
+          activeWorkspaceRoot &&
+          !activeProjectIsScratch &&
+          "dark:[--background:var(--mewq-studio)]",
+      )}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost
@@ -3550,7 +3825,11 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          fullMotion || expandedMotionPreview || focusMotionSetup
+            ? "hidden"
+            : rightPanelMaximized
+              ? "w-0 flex-none"
+              : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
@@ -3559,7 +3838,7 @@ export default function ChatView(props: ChatViewProps) {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
-        inert={rightPanelMaximized}
+        inert={rightPanelMaximized || fullMotion || expandedMotionPreview || focusMotionSetup}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {embedded ? null : (
@@ -3573,9 +3852,15 @@ export default function ChatView(props: ChatViewProps) {
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
                     reserveTitleBarControlInset &&
                       !inlineRightPanelOwnsTitleBar &&
-                      "wco:pr-(--workspace-native-controls-inset)",
+                      (motionWorkspace && !proChat
+                        ? "max-lg:wco:pr-(--workspace-native-controls-inset)"
+                        : "wco:pr-(--workspace-native-controls-inset)"),
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
+              !isElectron &&
+                proChat &&
+                !inlineRightPanelOwnsTitleBar &&
+                "wco:pr-(--workspace-native-controls-inset)",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
@@ -3585,8 +3870,24 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {studio.chat && !embedded ? (
+              <div className="mr-2 shrink-0 [-webkit-app-region:no-drag]">
+                <Button
+                  size="sm"
+                  variant="motion"
+                  onClick={() => {
+                    if (rightPanelOpen) toggleRightPanelStable();
+                    setMotionPanelOpen(true);
+                    setStudio({ ...studio, chat: false });
+                    if (!wideMotionWorkspace) focusSubmittedMotion();
+                  }}
+                >
+                  <ClapperboardIcon />
+                  {gt("Video workspace")}
+                </Button>
+              </div>
+            ) : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -3597,12 +3898,33 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              inlineLayoutControls={motionWorkspace !== null}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
+            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+            {!studio.chat && activeWorkspaceRoot && !activeProjectIsScratch && !rightPanelOpen ? (
+              <div className="ml-auto shrink-0 [-webkit-app-region:no-drag]">
+                <Button
+                  aria-label={gt("Storyboard")}
+                  aria-pressed={wideMotionWorkspace ? motionPanelOpen : expandedMotionPreview}
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  onClick={() => {
+                    if (wideMotionWorkspace) setMotionPanelOpen((open) => !open);
+                    else {
+                      setMotionPanelOpen(true);
+                      focusSubmittedMotion();
+                    }
+                  }}
+                >
+                  <ClapperboardIcon />
+                </Button>
+              </div>
+            ) : null}
           </header>
         )}
 
@@ -3805,6 +4127,13 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          motion={
+                            motionWorkspace
+                              ? motionTemplateSelected
+                                ? "template"
+                                : "brief"
+                              : undefined
+                          }
                         />
                       </div>
                     </div>
@@ -3852,6 +4181,21 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                motionModelHost={
+                                  referencePicker || creationPicker ? motionModelHost : null
+                                }
+                                motionModelSlot={creationPicker ? modelSlot : null}
+                                motionSetupHost={showMotionSetup ? motionSetupHost : null}
+                                motionAdvanced={advancedMotion}
+                                onMotionGenerationStart={
+                                  guidingFirstVideo ? focusSubmittedMotion : undefined
+                                }
+                                onToggleMotionAdvanced={
+                                  guidingFirstVideo ? toggleMotionAdvanced : undefined
+                                }
+                                showMotionControls={
+                                  !activeProjectIsScratch && Boolean(activeProject) && !embedded
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -3875,7 +4219,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 promptHistoryEntries={timelineEntries}
                                 forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
+                                  guidingFirstVideo ||
+                                  (forceExpandedMobileComposer && isDraftHeroState)
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
@@ -4208,7 +4553,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {embedded || !developerMode ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4223,6 +4568,137 @@ export default function ChatView(props: ChatViewProps) {
           />
         )}
       </div>
+
+      {localEditor ? (
+        <div className={proChat ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+          <Suspense fallback={null}>
+            <LocalEditor
+              key={routeThreadKey}
+              mode={localEditor}
+              inactive={proChat}
+              onChat={() => setStudio({ ...studio, chat: true })}
+              onBack={() => void navigate({ to: "/motion/$section", params: { section: "home" } })}
+            />
+          </Suspense>
+        </div>
+      ) : null}
+      {motionWorkspace ? (
+        <div className={proChat ? "hidden" : "contents"}>
+          <MewqStoryboardPanel
+            key={`${motionWorkspace.threadRef.threadId}:${motionWorkspace.cwd}`}
+            {...motionWorkspace}
+            target={motionTarget}
+            onTarget={(target, mode) => {
+              saveMotionVideoSelection(
+                routeThreadRef,
+                target,
+                mode === "reference" ? "create" : mode,
+              );
+              setSelectedMotionVideo({ key: routeThreadKey, target });
+              if (activeThreadKey !== null) setMotionView({ key: activeThreadKey, mode });
+            }}
+            draft={!isServerThread}
+            workspaceRevision={workspaceMutationId}
+            mode={motionMode}
+            protocol={serverConfig?.motionProtocol ?? null}
+            creationBusy={canInterruptRunningThread}
+            templateSelected={motionTemplateSelected}
+            onCreationPhase={reportMotionCreationPhase}
+            expandedPreview={expandedMotionPreview}
+            focusSetup={focusMotionSetup}
+            referenceProjectKey={activeProjectKey}
+            referenceMaxBytes={maxFileAttachmentBytes}
+            referenceDraftKey={studio.launch === "reference" ? activeProjectKey : routeThreadKey}
+            lookSlot={
+              lookReply && (
+                <MewqLookReply
+                  look={lookReply.look}
+                  snapshot={referenceForRun(serverVisibleTurnItems, lastResponse?.runId ?? null)}
+                />
+              )
+            }
+            onAnalyzeStyle={(instruction, frames) =>
+              queueMotionInstruction(instruction, "generate", frames)
+            }
+            referenceModelSlot={
+              referencePicker ? (
+                <>
+                  {reviewers.length > 0 && (
+                    <div className="grid min-w-0 basis-full gap-1 text-xs text-muted-foreground">
+                      <label className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0">{gt("Visual review")}</span>
+                        <select
+                          className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2 py-1.5 text-foreground focus-visible:outline-ring"
+                          value={reviewer?.key ?? ""}
+                          onChange={(event) =>
+                            setMotionReview({ scope: reviewScope, key: event.target.value })
+                          }
+                        >
+                          <option value="">{gt("Lead model only")}</option>
+                          {reviewers.map((item) => (
+                            <option key={item.key} value={item.key}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {reviewer && (
+                        <p>
+                          {gt(
+                            "Requests one review in the shared workspace using the second account’s quota. If unavailable, the lead continues alone.",
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {modelSlot}
+                </>
+              ) : null
+            }
+            chatToggle={
+              <Button
+                size="default"
+                variant="motion"
+                onClick={() => {
+                  setStudio({ ...studio, chat: true });
+                  scheduleComposerFocusStable();
+                }}
+              >
+                <MessagesSquareIcon />
+                {gt("Pro chat")}
+              </Button>
+            }
+            inactive={proChat}
+            onGenerateReference={(instruction, files) => {
+              queueMotionInstruction(withMotionReview(instruction, reviewer), "generate", files);
+              setMotionReview(null);
+            }}
+            creationSetup={
+              showMotionSetup ? (
+                <div ref={setMotionSetupHost} className="h-full min-w-0" />
+              ) : undefined
+            }
+            creationProgress={motionCreationProgress(
+              serverVisibleTurnItems,
+              activeActivityRun ?? activeLatestRun,
+              isSendBusy || isWorking,
+              Boolean(activePendingApproval || activePendingUserInput),
+              { target: motionTarget, runs: serverProjection?.runs ?? [] },
+            )}
+            onMode={(mode) => {
+              if (motionTarget) {
+                saveMotionVideoSelection(
+                  routeThreadRef,
+                  motionTarget,
+                  mode === "reference" ? "create" : mode,
+                );
+              }
+              if (activeThreadKey !== null) setMotionView({ key: activeThreadKey, mode });
+            }}
+            onAddInstruction={queueMotionInstruction}
+          />
+        </div>
+      ) : null}
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel

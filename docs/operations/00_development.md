@@ -112,3 +112,18 @@ rustup target add x86_64-pc-windows-msvc   # or aarch64-pc-windows-msvc
 ```
 
 WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see [release runbook](./03_release.md#windows-payload-topology-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).
+
+Run `powershell -NoProfile -File scripts/mewq-dev.ps1 -CheckMediaTools` to verify the Windows Motion development renderer. It checks HyperFrames 0.9.97, Chromium or an installed Chrome or Edge, and FFmpeg with `libx264` and `drawtext` plus FFprobe on `PATH`.
+
+For a self-contained Windows installer, set `MEWQ_MOTION_RUNTIME_DIR` to an absolute directory holding these release inputs before running `vp run dist:desktop:win:x64`.
+
+| Path relative to the runtime directory                     | Contents                                                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ffmpeg/bin/ffmpeg.exe`, `ffmpeg/bin/ffprobe.exe`          | A redistributable FFmpeg build for the target architecture, with `libx264` and `drawtext`                            |
+| `hyperframes/node_modules/hyperframes/bin/hyperframes.mjs` | HyperFrames 0.9.97 with its installed runtime dependencies                                                           |
+| `chromium/chrome.exe`                                      | Chromium for the target architecture, with its required runtime files in the same directory                          |
+| `font/cover.ttf`                                           | A redistributable cover font that supports the intended languages                                                    |
+| `fonts/*` (optional)                                       | Redistributable Style Kit display, body, and mono fonts (`.ttf`, `.otf`, `.woff2`)                                   |
+| `licenses/NOTICE.txt`                                      | Bundle notices and pointers to the applicable licenses and source-distribution materials, included in this directory |
+
+The packager copies these directories into `resources/mewq-motion-runtime`. Use an architecture-matched toolchain with redistribution rights and test on a Windows machine without a developer `PATH`. When no runtime directory is supplied, rendering uses the developer environment. The local unsigned packaging command and the release workflow use the same installer prerequisites.

@@ -144,11 +144,7 @@ function isMissingInstallation(error: EffectAcpErrors.AcpError | ProviderSetupEr
       (Predicate.isObject(error.cause) && error.cause.code === "ENOENT")
     );
   }
-  return (
-    error._tag === "ProviderSetupError" &&
-    error.operation === "resolve" &&
-    /not installed|missing|incomplete|changed on disk|does not publish/i.test(error.detail)
-  );
+  return error._tag === "ProviderSetupError" && error.operation === "resolve";
 }
 
 interface AntigravityProviderState {
@@ -160,7 +156,9 @@ interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
-    EffectAcpSchema.InitializeResponse,
+    EffectAcpSchema.InitializeResponse & {
+      readonly runtimeExecutable?: ServerProvider["runtimeExecutable"];
+    },
     EffectAcpErrors.AcpError | ProviderSetupError
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
@@ -327,7 +325,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-      const { message: _previousMessage, ...draft } = state.draft;
+      const {
+        message: _previousMessage,
+        runtimeExecutable: previousRuntime,
+        ...draft
+      } = state.draft;
+      const runtimeExecutable = initialized?.runtimeExecutable;
+      const previousVersion =
+        runtimeExecutable && previousRuntime && runtimeExecutable.path !== previousRuntime.path
+          ? null
+          : draft.version;
       const authenticated = draft.auth.status === "authenticated";
       const message =
         errorMessage ??
@@ -342,7 +349,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ...draft,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
-          version: version === "unknown" ? draft.version : version || draft.version,
+          version: version === "unknown" ? previousVersion : version || previousVersion,
+          ...(runtimeExecutable ? { runtimeExecutable } : {}),
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
           usageLimits: missingInstallation ? undefined : draft.usageLimits,

@@ -78,6 +78,50 @@ const transcribe = async (pcm) => {
     await transcribe(pcm.subarray(middle));
   }
 };
+const transcribeSegments = async (pcm, options, offset = 0) => {
+  try {
+    const result = await model.transcribe(pcm, { ...options, timestamps: "segment" });
+    if (!Array.isArray(result.segments)) throw new Error("The speech model did not return timed segments.");
+    return result.segments.flatMap(({ t0Ms, t1Ms, text }) => {
+      if (!Number.isFinite(t0Ms) || !Number.isFinite(t1Ms) || typeof text !== "string") return [];
+      const start = Math.max(0, t0Ms);
+      const end = Math.min(pcm.length / 16, t1Ms);
+      return end > start && text.trim() ? [{ t0Ms: start + offset, t1Ms: end + offset, text: text.trim() }] : [];
+    });
+  } catch (error) {
+    if ((error?.constructor?.name !== "OutputTruncated" &&
+         error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
+    const middle = Math.floor(pcm.length / 2);
+    return [
+      ...await transcribeSegments(pcm.subarray(0, middle), options, offset),
+      ...await transcribeSegments(pcm.subarray(middle), options, offset + middle / 16),
+    ];
+  }
+};
+const transcribeTimedNarration = async (pcm, options) => {
+  const window = 320;
+  const minimumPause = 12800;
+  const padding = 1600;
+  const maxQuietPower = 10 ** (-42 / 10);
+  let quietStart = -1;
+  let start = 0;
+  const segments = [];
+  for (let i = 0; i + window <= pcm.length; i += window) {
+    let power = 0;
+    for (let j = i; j < i + window; j++) power += pcm[j] * pcm[j];
+    if (power / window <= maxQuietPower) {
+      if (quietStart < 0) quietStart = i;
+      continue;
+    }
+    if (quietStart >= start + 6400 && i - quietStart >= minimumPause && pcm.length - i >= 6400) {
+      segments.push(...await transcribeSegments(pcm.subarray(start, quietStart + padding), options, start / 16));
+      start = i - padding;
+    }
+    quietStart = -1;
+  }
+  segments.push(...await transcribeSegments(pcm.subarray(start), options, start / 16));
+  return segments;
+};
 const decode = async (final) => {
   let preview = null;
   for (const pcm of audio.take(final)) {
@@ -170,6 +214,9 @@ process.on("message", async (message) => {
       if (vad) await vad.streamReset();
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true });
+    } else if (message.kind === "transcribeSegments") {
+      const segments = await transcribeTimedNarration(message.pcm, message.options);
+      process.send({ type: "t3-speech-reply", ok: true, segments });
     } else if (message.kind === "transcribe") {
       await begin(message, false);
       await feed(message.pcm, true);
@@ -190,6 +237,7 @@ type Reply = {
   readonly type: "t3-speech-reply";
   readonly ok: boolean;
   readonly text?: string;
+  readonly segments?: readonly NativeSpeechSegment[];
   readonly error?: string;
   readonly supportsStreaming?: boolean;
   readonly supportsLongForm?: boolean;
@@ -445,6 +493,15 @@ async function loadNativeSpeechModelOnce(
       if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
       return { text: result.text };
     },
+    transcribeSegments: async (
+      pcm: Float32Array,
+      options: Pick<NativeSpeechOptions, "language" | "prompt">,
+    ) => {
+      const result = await send({ kind: "transcribeSegments", pcm, options });
+      if (!Array.isArray(result.segments))
+        throw new Error("Invalid timed speech process response.");
+      return result.segments as readonly NativeSpeechSegment[];
+    },
     dispose,
   };
 }
@@ -455,4 +512,11 @@ type NativeSpeechOptions = {
   readonly targetLanguage?: "en";
   readonly language?: string;
   readonly vocabulary?: readonly string[];
+  readonly prompt?: string;
 };
+
+export interface NativeSpeechSegment {
+  readonly t0Ms: number;
+  readonly t1Ms: number;
+  readonly text: string;
+}

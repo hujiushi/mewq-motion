@@ -151,6 +151,7 @@ const AssetClaimsSchema = Schema.Union([
     kind: Schema.Literal("media-file-exact"),
     filePath: Schema.String,
     download: Schema.optionalKey(Schema.Boolean),
+    downloadName: Schema.optionalKey(Schema.String),
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
@@ -481,7 +482,12 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         version: 1 as const,
         kind: "media-file-exact" as const,
         filePath: canonicalFile,
-        ...(download ? { download: true } : {}),
+        ...(download ? {
+          download: true,
+          ...(input.resource._tag === "media-file" && input.resource.downloadName && {
+            downloadName: input.resource.downloadName,
+          }),
+        } : {}),
         ...opened.identity,
         expiresAt: input.expiresAt,
       },
@@ -607,6 +613,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
+  readonly trustedMotionPath?: string;
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
@@ -622,11 +629,29 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let fileRevision: string | undefined;
 
   switch (input.resource._tag) {
+    case "motion-template-media": {
+      if (!input.trustedMotionPath)
+        return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath: input.trustedMotionPath,
+        expectedCanonicalPath: input.trustedMotionPath,
+        workspaceRoot: path.dirname(input.trustedMotionPath),
+        resource: input.resource,
+        expiresAt,
+      });
+      claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      fileRevision = finalized.fileRevision;
+      break;
+    }
     case "media-file": {
-      let requestedPath = expandHomePath(
-        yield* toHostDrivePath(input.resource.path),
-        yield* HostProcess.HomeDirectory,
-      );
+      let requestedPath =
+        input.trustedMotionPath ??
+        expandHomePath(
+          yield* toHostDrivePath(input.resource.path),
+          yield* HostProcess.HomeDirectory,
+        );
       if (!path.isAbsolute(requestedPath)) {
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
@@ -643,7 +668,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       }
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath,
-        workspaceRoot: input.workspaceRoot,
+        ...(input.trustedMotionPath && { expectedCanonicalPath: input.trustedMotionPath }),
+        workspaceRoot: input.trustedMotionPath
+          ? path.dirname(input.trustedMotionPath)
+          : input.workspaceRoot,
         resource: input.resource,
         expiresAt,
       });
@@ -1115,7 +1143,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           path: canonicalFile,
           mimeType,
           file,
-          ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
+          ...(claims.download ? { download: true, fileName: claims.downloadName ?? path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
       : null;
   }

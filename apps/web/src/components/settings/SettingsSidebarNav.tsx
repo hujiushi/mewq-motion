@@ -38,6 +38,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
+import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import {
@@ -145,8 +146,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const developerMode = useClientSettings((settings) => settings.motionDeveloperMode);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment(), developerMode);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -350,6 +352,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       aria-selected={index === activeResultIndex}
                       tabIndex={-1}
                       size="sm"
+                      variant="motion"
                       isActive={index === activeResultIndex}
                       className="h-auto min-h-10 items-start"
                       onMouseMove={() => setActiveResultIndex(index)}
@@ -408,6 +411,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                 <SidebarMenuButton
                                   data-settings-section={to}
                                   aria-current={isActive ? "page" : undefined}
+                                  variant="motion"
                                   isActive={isActive}
                                   onClick={() => handleSectionClick(to)}
                                 >

@@ -1109,7 +1109,70 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const MotionSurvey = Schema.Struct({
+  duration: Schema.Number,
+  times: Schema.Array(Schema.Number),
+  images: Schema.Array(Schema.String),
+});
+export const MotionSurveyResult = Schema.Union([
+  MotionSurvey,
+  Schema.Literals(["missing", "failed", "busy"]),
+]);
+
+export const MotionDeepOptions = Schema.Struct({
+  audio: Schema.Boolean,
+  ocr: Schema.Boolean,
+  render: Schema.Boolean,
+});
+export const MotionDeepSummary = Schema.Struct({
+  duration: Schema.Number,
+  shots: Schema.Array(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
+  score: Schema.optionalKey(Schema.Number),
+  warnings: Schema.Array(Schema.String),
+  beats: Schema.optionalKey(Schema.Array(Schema.Number)),
+  audio: Schema.optionalKey(Schema.Boolean),
+});
+export const MotionDeepResult = Schema.Union([
+  Schema.Struct({
+    ...MotionDeepSummary.fields,
+    project: Schema.String,
+    preview: Schema.Boolean,
+    times: Schema.Array(Schema.Number),
+    images: Schema.Array(Schema.String),
+  }),
+  Schema.Literals(["missing", "busy", "failed", "cancelled"]),
+]);
+
+export const MotionLicenseRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literals(["status", "refresh", "forget"]) }),
+  Schema.Struct({
+    action: Schema.Literal("activate"),
+    code: Schema.String.check(Schema.isMaxLength(64)),
+  }),
+]);
+export const MotionLicenseStatus = Schema.Struct({
+  state: Schema.Literals(["unconfigured", "inactive", "active", "denied", "offline", "storage"]),
+  plan: Schema.optionalKey(Schema.Literals(["buyout", "subscription"])),
+  expires: Schema.optionalKey(Schema.Number),
+  until: Schema.optionalKey(Schema.Number),
+  buyoutUrl: Schema.optionalKey(Schema.String),
+  subscriptionUrl: Schema.optionalKey(Schema.String),
+});
+export type MotionLicenseStatus = typeof MotionLicenseStatus.Type;
+
 export interface DesktopBridge {
+  motionDeep?: (
+    file: File,
+    options: typeof MotionDeepOptions.Type,
+    onProgress: (percent: number) => void,
+  ) => Promise<typeof MotionDeepResult.Type>;
+  motionDeepCancel?: () => Promise<void>;
+  motionDeepOpen?: (project: string, preview: boolean) => Promise<void>;
+  motionSurvey?: (
+    file: File,
+    onProgress?: (percent: number) => void,
+  ) => Promise<typeof MotionSurveyResult.Type>;
+  motionLicense?: (request: typeof MotionLicenseRequest.Type) => Promise<MotionLicenseStatus>;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */

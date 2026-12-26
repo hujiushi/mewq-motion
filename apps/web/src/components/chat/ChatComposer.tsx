@@ -1,4 +1,19 @@
 import { copySnapshot } from "./copySnapshot";
+import type { MewqMotionDraftOptions } from "@t3tools/shared/composerContextReferences";
+import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { MEWQ_MUSIC_EXTENSIONS, MewqComposerOptions } from "./MewqComposerOptions";
+import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { MewqCreationRecipe, type MotionCreationRecipeChoices } from "../motion/MewqCreationRecipe";
+import {
+  advanceSeriesPresetEpisode,
+  applyMotionCreationRecipe,
+  saveMotionSeriesPreset,
+  useMotionCreationRecipe,
+  useMotionSeriesPresets,
+} from "../motion/motionCreationRecipe";
+import { motionTemplateCopy } from "../motion/motionTemplateCopy";
+import { useMotionPersonalTemplates } from "../motion/useMotionPersonalTemplates";
+import { readMotionTemplateMusic, saveMotionTemplateMusic } from "../motion/motionTemplateMusic";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -39,6 +54,7 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerProvider,
+  ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -132,6 +148,7 @@ import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
+  composerFileAttachmentMimeType,
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
@@ -318,6 +335,7 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
+  attachMotionFiles?: (files: File[]) => Promise<boolean>;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -352,6 +370,7 @@ export interface ChatComposerHandle {
   getSendContext: () => {
     answeringPendingUserInput: boolean;
     prompt: string;
+    mewqMotion?: MewqMotionDraftOptions | null | undefined;
     images: ComposerImageAttachment[];
     files: ComposerFileAttachment[];
     terminalContexts: TerminalContextDraft[];
@@ -366,6 +385,7 @@ export interface ChatComposerHandle {
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
+    selectedProviderSkills: ReadonlyArray<ServerProviderSkill>;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
   };
   validateProviderInput: (providerInput: string) => boolean;
@@ -373,6 +393,13 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  showMotionControls?: boolean;
+  motionModelSlot?: React.ReactNode;
+  motionModelHost?: HTMLElement | null;
+  motionSetupHost?: HTMLElement | null;
+  motionAdvanced?: boolean;
+  onToggleMotionAdvanced?: (() => void) | undefined;
+  onMotionGenerationStart?: (() => void) | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -507,7 +534,7 @@ export interface ChatComposerProps {
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; modelOptions?: ModelSelection["options"] },
   ) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -738,7 +765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isPreviewableComposerVideo(file, environmentId),
   );
   const composerOtherFiles = composerOtherFilesForPresentation(
-    composerFiles,
+    composerFiles.filter(({ id }) => id !== composerDraft.mewqMotion?.musicAttachmentId),
     environmentId,
     inlineFileIdSet,
   );
@@ -884,6 +911,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : null
       : null);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const setMewqMotionOptions = useComposerDraftStore((store) => store.setMewqMotionOptions);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const removeComposerDraftImage = useComposerDraftStore((store) => store.removeImage);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
@@ -1330,12 +1358,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isComplete: Boolean(activePendingResolvedAnswers),
       }
     : null;
-  const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const hasMessageToSend =
+    composerSendState.hasSendableContent ||
+    messageHasPreparingImages ||
+    (props.showMotionControls === true &&
+      (composerDraft.mewqMotion?.template !== undefined ||
+        composerDraft.mewqMotion?.personalTemplate !== undefined));
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
+  const motionSubmitLabel =
+    props.showMotionControls &&
+    !composerDraft.mewqMotion?.firstVideo &&
+    (composerDraft.mewqMotion?.template || composerDraft.mewqMotion?.personalTemplate) &&
+    !prompt.trimStart().startsWith("/")
+      ? gt("Generate video")
+      : undefined;
+  const firstVideoProviderIssue = composerDraft.mewqMotion?.firstVideo
+    ? providerCatalogPending
+      ? gt("Checking your AI connection…")
+      : noProviderAvailable
+        ? gt("Connect an AI account or API key to generate your video.")
+        : selectedProviderStatus?.auth.status === "unauthenticated"
+          ? gt("Sign in to your AI account to continue.")
+          : selectedProviderStatus?.installed === false
+            ? gt("Set up your AI tool to continue.")
+            : undefined
+    : undefined;
   const collapsedComposerPrimaryActionDisabled =
     phase === "running" ||
     isSendBusy ||
@@ -1351,7 +1402,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? gt("Resume thread")
       : props.resumeCompactionTokens !== null && !props.keepFullHistory
         ? gt("Open composer to compact and send")
-        : gt("Send message");
+        : (motionSubmitLabel ?? gt("Send message"));
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -1821,6 +1872,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
       files: composerFiles,
+      independentFileId: getComposerDraft(composerDraftTarget)?.mewqMotion?.musicAttachmentId,
       queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
         ({ attachment, contextIds }) => ({
           attachment,
@@ -2656,7 +2708,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
-  const composerMenusClosed = composerControlsHidden || hiddenThread;
+  const composerMenusClosed = (composerControlsHidden && !props.motionModelHost) || hiddenThread;
   if (composerMenusClosed && isComposerModelPickerOpen) {
     setIsComposerModelPickerOpen(false);
   }
@@ -2692,6 +2744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <ComposerControlsBar
+      motionModelHost={props.motionModelHost ?? null}
       environmentId={environmentId}
       workspaceCwd={gitCwd}
       routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
@@ -2944,6 +2997,326 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+  const updateMotionOptions = useStableCallback((options: MewqMotionDraftOptions | null) => {
+    const current = getComposerDraft(composerDraftTarget)?.mewqMotion;
+    if (current?.musicAttachmentId && current.template !== options?.template)
+      removeComposerFileFromDraft(current.musicAttachmentId);
+    cancelHeldSend();
+    setMewqMotionOptions(composerDraftTarget, options);
+  });
+  const clearMotionMusic = useStableCallback(() => {
+    const current = getComposerDraft(composerDraftTarget)?.mewqMotion;
+    if (!current?.musicAttachmentId) return;
+    if (current.template) {
+      void saveMotionTemplateMusic(environmentId, current.template, null).catch(() => {
+        toastManager.add({ type: "error", title: gt("Could not clear the saved music.") });
+      });
+    }
+    cancelHeldSend();
+    removeComposerFileFromDraft(current.musicAttachmentId);
+  });
+  const chooseMotionMusic = useStableCallback((file: File, remember = true): string | null => {
+    const currentDraft = getComposerDraft(composerDraftTarget);
+    const selection = currentDraft?.mewqMotion;
+    if (
+      !currentDraft ||
+      !selection?.template ||
+      !canOperateThread ||
+      activePendingProgress ||
+      isEditingQueuedMessage
+    )
+      return gt("The composer is busy; try again once it is ready.");
+    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+    if (!MEWQ_MUSIC_EXTENSIONS.includes(extension) || file.size === 0)
+      return gt("Choose a valid audio file for background music.");
+    const mimeType = composerFileAttachmentMimeType(file);
+    const capabilityError = fileAttachmentCapabilityBlockReason(
+      {
+        files: [{ name: file.name, sizeBytes: file.size }],
+        attachmentUploadsCapabilityKnown,
+        supportsAttachmentUploads,
+        maxFileAttachmentBytes,
+      },
+      m,
+    );
+    if (capabilityError) return capabilityError;
+    const replacesMusic = currentDraft.files.some(({ id }) => id === selection.musicAttachmentId);
+    if (countReservedAttachments() - Number(replacesMusic) >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+      return gt("You can attach up to {max} files per message.", {
+        max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      });
+    if (selection.musicAttachmentId) removeComposerFileFromDraft(selection.musicAttachmentId);
+    const id = randomUUID();
+    const stored = addComposerDraftFiles(
+      composerDraftTarget,
+      [
+        {
+          type: "file",
+          id,
+          name: file.name,
+          mimeType,
+          sizeBytes: file.size,
+          file:
+            file.type === mimeType
+              ? file
+              : new File([file], file.name, { type: mimeType, lastModified: file.lastModified }),
+        },
+      ],
+      { allowDuplicates: true, appendReference: false },
+    );
+    if (!stored.includes(id)) return gt("The composer is busy; try again once it is ready.");
+    const { musicDurationSeconds: _duration, ...options } = selection;
+    updateMotionOptions({ ...options, musicAttachmentId: id });
+    if (remember) {
+      void saveMotionTemplateMusic(environmentId, selection.template, file).catch(() => {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not save this music for next time."),
+        });
+      });
+    }
+    return null;
+  });
+  const musicTemplate = composerDraft.mewqMotion?.template;
+  const shouldRestoreRememberedMusic = composerDraft.mewqMotion?.restoreRememberedMusic !== false;
+  const canRestoreMotionMusic =
+    props.showMotionControls &&
+    canOperateThread &&
+    attachmentUploadsCapabilityKnown &&
+    supportsAttachmentUploads &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage;
+  const restoreSavedMotionMusic = useStableCallback(
+    async (
+      targetKey: string,
+      template: NonNullable<MewqMotionDraftOptions["template"]>,
+      signal: AbortSignal,
+    ) => {
+      const target = composerDraftTarget;
+      const initial = getComposerDraft(target);
+      const fileId = initial?.mewqMotion?.musicAttachmentId;
+      if (
+        initial?.files.some(
+          (file) =>
+            file.id === fileId && (file.file !== null || file.uploadedAttachmentId !== undefined),
+        )
+      )
+        return;
+      const file = await readMotionTemplateMusic(environmentId, template);
+      if (!file || signal.aborted || composerDraftTargetKeyRef.current !== targetKey) return;
+      const current = getComposerDraft(target)?.mewqMotion;
+      if (
+        current?.template !== template ||
+        current.musicAttachmentId !== fileId ||
+        current.restoreRememberedMusic === false
+      )
+        return;
+      const error = chooseMotionMusic(file, false);
+      if (error) toastManager.add({ type: "error", title: error });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reattach the soundtrack from IndexedDB when the template draft can accept files.
+  useEffect(() => {
+    if (!musicTemplate || !canRestoreMotionMusic || !shouldRestoreRememberedMusic) return;
+    const controller = new AbortController();
+    void restoreSavedMotionMusic(composerDraftTargetKey, musicTemplate, controller.signal).catch(
+      () => {},
+    );
+    return () => controller.abort();
+  }, [
+    canRestoreMotionMusic,
+    composerDraftTargetKey,
+    musicTemplate,
+    restoreSavedMotionMusic,
+    shouldRestoreRememberedMusic,
+  ]);
+  const setMotionMusicDuration = useStableCallback((id: string, seconds: number) => {
+    const selection = getComposerDraft(composerDraftTarget)?.mewqMotion;
+    if (selection?.musicAttachmentId === id)
+      setMewqMotionOptions(composerDraftTarget, { ...selection, musicDurationSeconds: seconds });
+  });
+  const toggleMotionSkill = useStableCallback((name: string) => {
+    const snapshot = readComposerSnapshotStable();
+    const token = collectComposerPromptInlineTokens(snapshot.value).find(
+      (item) => item.type === "skill" && item.value === name,
+    );
+    if (token) {
+      applyPromptReplacement(token.start, token.end, "", { expectedText: token.source });
+    } else {
+      insertComposerTextAtEndStable(`$${name} `, { ensureLeadingBoundary: true });
+    }
+  });
+  const recentMotionRecipe = useMotionCreationRecipe(
+    environmentId,
+    props.showMotionControls && !musicTemplate && !composerDraft.mewqMotion?.personalTemplate
+      ? (props.activeProjectId ?? null)
+      : null,
+  );
+  const seriesPresets = useMotionSeriesPresets(
+    environmentId,
+    props.showMotionControls ? (props.activeProjectId ?? null) : null,
+  );
+  const rememberedTemplate = recentMotionRecipe?.template;
+  const rememberedBuiltIn =
+    rememberedTemplate?.kind === "built-in" ? rememberedTemplate.id : undefined;
+  const rememberedPersonal =
+    rememberedTemplate?.kind === "personal" ? rememberedTemplate.ref : undefined;
+  const { versions: reusableTemplateVersions } = useMotionPersonalTemplates(
+    environmentId,
+    rememberedPersonal !== undefined,
+  );
+  const reusablePersonal = rememberedPersonal
+    ? reusableTemplateVersions.find(
+        ({ ref }) => ref.id === rememberedPersonal.id && ref.version === rememberedPersonal.version,
+      )
+    : undefined;
+  const [rememberedMusic, setRememberedMusic] = useState<{ key: string; available: boolean }>();
+  const rememberedMusicKey = rememberedBuiltIn
+    ? JSON.stringify([environmentId, rememberedBuiltIn])
+    : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the saved soundtrack availability from IndexedDB.
+  useEffect(() => {
+    if (!rememberedMusicKey || !rememberedBuiltIn) return;
+    const controller = new AbortController();
+    const recordAvailability = (available: boolean) => {
+      if (!controller.signal.aborted) setRememberedMusic({ key: rememberedMusicKey, available });
+    };
+    void readMotionTemplateMusic(environmentId, rememberedBuiltIn).then(
+      (file) => recordAvailability(Boolean(file)),
+      () => recordAvailability(false),
+    );
+    return () => controller.abort();
+  }, [environmentId, rememberedBuiltIn, rememberedMusicKey]);
+  const rememberedModel = recentMotionRecipe?.modelSelection;
+  const rememberedProvider = providerInstanceEntries.find(
+    ({ instanceId }) => instanceId === rememberedModel?.instanceId,
+  );
+  const rememberedModelName = rememberedProvider?.snapshot?.models.find(
+    ({ slug }) => slug === rememberedModel?.model,
+  )?.name;
+  const canReuseModel = Boolean(
+    rememberedProvider &&
+    rememberedModel &&
+    getModelDisabledReason(rememberedModel.instanceId, rememberedModel.model) === null,
+  );
+  const reusableSkillNames = new Set(
+    [selectedProviderStatus, canReuseModel ? rememberedProvider?.snapshot : null].flatMap(
+      (provider) =>
+        provider
+          ? resolveProviderSkillsForCwd(provider, gitCwd)
+              .filter(isProviderSkillUserInvocable)
+              .map(({ name }) => name)
+          : [],
+    ),
+  );
+  const applyRecentMotionRecipe = useStableCallback((choices: MotionCreationRecipeChoices) => {
+    if (!recentMotionRecipe) return;
+    if (choices.template) {
+      const options = applyMotionCreationRecipe(
+        getComposerDraft(composerDraftTarget)?.mewqMotion,
+        recentMotionRecipe,
+        reusablePersonal,
+      );
+      if (options)
+        updateMotionOptions({
+          ...options,
+          ...(options.template && { restoreRememberedMusic: choices.music }),
+        });
+    }
+    if (choices.model && canReuseModel && rememberedModel) {
+      onProviderModelSelect(rememberedModel.instanceId, rememberedModel.model, {
+        focusComposer: false,
+        modelOptions: rememberedModel.options ?? [],
+      });
+    }
+    if (choices.skills) {
+      const provider =
+        choices.model && canReuseModel ? rememberedProvider?.snapshot : selectedProviderStatus;
+      if (provider) {
+        const allowed = new Set(
+          resolveProviderSkillsForCwd(provider, gitCwd)
+            .filter(isProviderSkillUserInvocable)
+            .map(({ name }) => name),
+        );
+        const selected = new Set(
+          collectComposerPromptInlineTokens(readComposerSnapshotStable().value).flatMap((token) =>
+            token.type === "skill" ? [token.value] : [],
+          ),
+        );
+        const missing = recentMotionRecipe.skills.filter(
+          (name) => allowed.has(name) && !selected.has(name),
+        );
+        if (missing.length)
+          insertComposerTextAtEndStable(missing.map((name) => `$${name} `).join(""), {
+            ensureLeadingBoundary: true,
+          });
+      }
+    }
+  });
+  const saveSeriesPresetFromRecipe = useStableCallback(() => {
+    if (!recentMotionRecipe || !props.activeProjectId) return;
+    const defaultName = rememberedBuiltIn
+      ? m(motionTemplateCopy[rememberedBuiltIn].name)
+      : (reusablePersonal?.name ?? gt("My series"));
+    saveMotionSeriesPreset(
+      { environmentId, projectId: props.activeProjectId },
+      { name: defaultName, recipe: recentMotionRecipe },
+    );
+  });
+  const launchNextSeriesEpisode = useStableCallback((presetId: string) => {
+    if (!props.activeProjectId) return;
+    const result = advanceSeriesPresetEpisode(
+      { environmentId, projectId: props.activeProjectId },
+      presetId,
+      reusablePersonal,
+    );
+    if (!result) return;
+    if (result.draft) updateMotionOptions(result.draft);
+    if (result.preset.recipe.modelSelection) {
+      const sel = result.preset.recipe.modelSelection;
+      if (getModelDisabledReason(sel.instanceId, sel.model) === null) {
+        onProviderModelSelect(sel.instanceId, sel.model, {
+          focusComposer: false,
+          modelOptions: sel.options ?? [],
+        });
+      }
+    }
+    insertComposerTextAtEndStable(result.promptPrefix, { ensureLeadingBoundary: true });
+  });
+  const reuseMotionRecipe =
+    (recentMotionRecipe || seriesPresets.length > 0) &&
+    (rememberedMusicKey === null || rememberedMusic?.key === rememberedMusicKey) ? (
+      <MewqCreationRecipe
+        key={composerDraftTargetKey}
+        templateLabel={
+          rememberedBuiltIn
+            ? m(motionTemplateCopy[rememberedBuiltIn].name)
+            : (reusablePersonal?.name ??
+              (!rememberedTemplate && recentMotionRecipe?.workflow
+                ? gt("Storyboard drafting")
+                : null))
+        }
+        modelLabel={
+          canReuseModel && rememberedModel
+            ? `${rememberedProvider?.displayName} · ${rememberedModelName ?? rememberedModel.model}`
+            : null
+        }
+        skillCount={
+          recentMotionRecipe
+            ? recentMotionRecipe.skills.filter((name) => reusableSkillNames.has(name)).length
+            : 0
+        }
+        hasRememberedMusic={Boolean(
+          rememberedMusicKey &&
+          rememberedMusic?.key === rememberedMusicKey &&
+          rememberedMusic.available,
+        )}
+        seriesPresets={seriesPresets}
+        onApply={applyRecentMotionRecipe}
+        onSaveSeriesPreset={recentMotionRecipe ? saveSeriesPresetFromRecipe : undefined}
+        onNextSeriesEpisode={launchNextSeriesEpisode}
+      />
+    ) : null;
 
   const insertComposerFolders = async (
     folders: File[],
@@ -3311,6 +3684,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);
       },
+      attachMotionFiles: async (files) => {
+        const inserted = await addComposerAttachments(files);
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== attachmentTargetKey)
+          return false;
+        // Attachment preparation can finish before the effects syncing the send snapshot.
+        const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
+        if (!draft) return false;
+        composerImagesRef.current = draft.images;
+        composerFilesRef.current = draft.files;
+        return inserted;
+      },
       addDroppedFiles: (files: File[]) => {
         void addComposerAttachments(files).then((inserted) => {
           if (!inserted) focusComposer();
@@ -3490,6 +3874,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .map((approval) => approval.requestId)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
+        mewqMotion: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+          ?.mewqMotion,
         images: composerImagesRef.current,
         files: composerFilesRef.current,
         terminalContexts: composerTerminalContextsRef.current,
@@ -3514,6 +3900,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProvider,
         selectedModel,
         selectedProviderModels,
+        selectedProviderSkills,
       }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
@@ -3577,6 +3964,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,
+      selectedProviderSkills,
       compactThreadContextStable,
     ],
   );
@@ -3902,6 +4290,64 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 )}
 
+              {props.showMotionControls &&
+              !isComposerCollapsedMobile &&
+              !isEditingQueuedMessage &&
+              !activePendingProgress &&
+              !isComposerApprovalState ? (
+                <MewqComposerOptions
+                  environmentId={environmentId}
+                  modelSlot={props.motionModelSlot}
+                  setupHost={props.motionSetupHost ?? null}
+                  modelLabel={
+                    selectedProviderEntry
+                      ? `${selectedProviderEntry.displayName} · ${selectedProviderModels.find(({ slug }) => slug === selectedModel)?.name ?? selectedModel}`
+                      : undefined
+                  }
+                  onChooseModel={() => openModelPickerStable()}
+                  onStartBlank={scheduleComposerFocus}
+                  recipe={reuseMotionRecipe}
+                  providerIssue={
+                    firstVideoProviderIssue ??
+                    providerSendBlockReason ??
+                    (showProviderUnavailable ? gt("No provider available") : undefined)
+                  }
+                  onRepairProvider={
+                    providerSetupInstanceId || selectedProviderEntry
+                      ? () => {
+                          const instanceId =
+                            providerSetupInstanceId ?? selectedProviderEntry?.instanceId;
+                          if (instanceId) onOpenProviderSetup(instanceId);
+                        }
+                      : props.onToggleMotionAdvanced
+                        ? () =>
+                            void navigate({ to: "/settings/providers", search: { environmentId } })
+                        : undefined
+                  }
+                  draft={composerDraft.mewqMotion}
+                  skills={selectedProviderSkills}
+                  prompt={prompt}
+                  onOptions={updateMotionOptions}
+                  onToggleSkill={toggleMotionSkill}
+                  files={composerFiles}
+                  onChooseMusic={chooseMotionMusic}
+                  onClearMusic={clearMotionMusic}
+                  onMusicDuration={setMotionMusicDuration}
+                  onGenerate={
+                    composerDraft.mewqMotion?.firstVideo
+                      ? () => {
+                          if (submitComposerStable()) props.onMotionGenerationStart?.();
+                        }
+                      : undefined
+                  }
+                  generateDisabled={
+                    collapsedComposerPrimaryActionDisabled || firstVideoProviderIssue !== undefined
+                  }
+                  advanced={props.motionAdvanced}
+                  onToggleAdvanced={props.onToggleMotionAdvanced}
+                />
+              ) : null}
+
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
@@ -3973,10 +4419,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
                               ? gt("Enable a provider in Settings to send a message")
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : motionSubmitLabel
+                                ? gt("Add instructions for Agent (optional)")
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
-                      offeredPromptSuggestion !== null ? (
+                      !motionSubmitLabel && offeredPromptSuggestion !== null ? (
                         // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
                         <button
                           type="button"
@@ -4083,6 +4531,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
+                    primarySubmitLabel={motionSubmitLabel}
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}

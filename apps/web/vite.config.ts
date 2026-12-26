@@ -125,6 +125,7 @@ const browserTestProject = {
       "dompurify",
       "heic-to/csp",
       "jszip",
+      "mediabunny",
       "pdfjs-dist",
       "sql.js",
       "tiff",
@@ -290,7 +291,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: "MewQ Motion", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };

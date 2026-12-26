@@ -103,6 +103,30 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
+let surveySequence = 0;
+async function requestSurvey(
+  file: File,
+  onProgress?: (percent: number) => void,
+  options?: Parameters<NonNullable<DesktopBridge["motionDeep"]>>[1],
+) {
+  const id = String(++surveySequence);
+  const listener = (_event: Electron.IpcRendererEvent, key: string, percent: number) => {
+    if (key === id) onProgress?.(percent);
+  };
+  ipcRenderer.on(IpcChannels.MOTION_SURVEY_PROGRESS, listener);
+  try {
+    return await ipcRenderer.invoke(
+      options ? IpcChannels.MOTION_DEEP_CHANNEL : IpcChannels.MOTION_SURVEY_CHANNEL,
+      {
+        id,
+        file: webUtils.getPathForFile(file),
+        ...(options ? { options } : {}),
+      },
+    );
+  } finally {
+    ipcRenderer.removeListener(IpcChannels.MOTION_SURVEY_PROGRESS, listener);
+  }
+}
 contextBridge.exposeInMainWorld("desktopBridge", {
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
@@ -337,6 +361,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setUpdateChannel: (channel, minimumVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_SET_CHANNEL_CHANNEL, { channel, minimumVersion }),
   checkForUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_CHECK_CHANNEL),
+  motionSurvey: (file, onProgress) => requestSurvey(file, onProgress),
+  motionDeep: (file, options, onProgress) => requestSurvey(file, onProgress, options),
+  motionDeepCancel: () => ipcRenderer.invoke(IpcChannels.MOTION_DEEP_CANCEL),
+  motionDeepOpen: (project, preview) =>
+    ipcRenderer.invoke(IpcChannels.MOTION_DEEP_OPEN, { project, preview }),
+  motionLicense: (request) => ipcRenderer.invoke(IpcChannels.MOTION_LICENSE_CHANNEL, request),
   downloadUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_DOWNLOAD_CHANNEL),
   installUpdate: (expectedVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_INSTALL_CHANNEL, expectedVersion),

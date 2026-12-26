@@ -6,6 +6,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { motionReviewers, withMotionReview } from "./components/motion/motionReviewer";
 import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
@@ -56,6 +57,27 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
   isCustom,
   ...(isDefault ? { isDefault: true } : {}),
   capabilities: {},
+});
+
+it("routes a single optional motion review to an available second account", () => {
+  const entries = deriveProviderInstanceEntries(
+    ["lead", "art", "disabled", "offline"].map((instanceId) =>
+      provider({
+        instanceId,
+        provider: ProviderDriverKind.make("codex"),
+        enabled: instanceId !== "disabled",
+        ...(instanceId === "offline" ? { availability: "unavailable" as const } : {}),
+        models: [model("visual"), { ...model("retired"), isLegacy: true }],
+      }),
+    ),
+  );
+  expect(motionReviewers(entries, null)).toEqual([]);
+  const options = motionReviewers(entries, "lead");
+  expect(options.map((item) => item.target)).toEqual([
+    { providerInstanceId: "art", model: "visual" },
+  ]);
+  expect(withMotionReview("draft", undefined)).toBe("draft");
+  expect(withMotionReview("draft", options[0])).toContain('"providerInstanceId":"art"');
 });
 
 describe("isProviderInstancePickerReady", () => {

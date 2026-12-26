@@ -50,6 +50,7 @@ interface MarkdownFileLinkProps {
   openInEditorMenuLabel: string;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
+  preferMediaPreview?: boolean;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   revealLabel?: string | undefined;
 }
@@ -74,6 +75,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   openInEditorMenuLabel,
   onOpenInBrowser,
   onOpenMedia,
+  preferMediaPreview = false,
   onReveal,
   revealLabel,
   resolveCopyPaths,
@@ -356,6 +358,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           handleOpenInEditor();
           return;
         }
+        if (preferMediaPreview && onOpenMedia) {
+          onOpenMedia();
+          return;
+        }
         if (useBrowserPrimaryAction) {
           handleOpenInBrowser();
           return;
@@ -433,6 +439,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&
+    previous.preferMediaPreview === next.preferMediaPreview &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&
     previous.resolveDragPath === next.resolveDragPath &&

@@ -413,7 +413,18 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const MotionClickModifier = Schema.Literals(["shift", "ctrl", "alt", "meta", "disabled"]);
+export type MotionClickModifier = typeof MotionClickModifier.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
+  motionRangeSelection: MotionClickModifier.pipe(
+    Schema.withDecodingDefault(Effect.succeed("shift" as const)),
+  ),
+  motionToggleSelection: MotionClickModifier.pipe(
+    Schema.withDecodingDefault(Effect.succeed("ctrl" as const)),
+  ),
+  motionAutoSendRevision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  motionDeveloperMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -599,7 +610,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   speechCorrectionWord: SpeechCorrectionCue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   // A locale code or "system". Open string so new locales and downgrades need no migration.
-  language: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("en"))),
+  language: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("zh"))),
   snapShotEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snapShotIncludeAccessibility: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
@@ -2104,6 +2115,10 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  motionRangeSelection: Schema.optionalKey(MotionClickModifier),
+  motionToggleSelection: Schema.optionalKey(MotionClickModifier),
+  motionAutoSendRevision: Schema.optionalKey(Schema.Boolean),
+  motionDeveloperMode: Schema.optionalKey(Schema.Boolean),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),

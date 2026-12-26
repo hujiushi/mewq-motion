@@ -116,11 +116,11 @@ function readWindowFullscreen(): boolean {
   return windowFullscreenSnapshot;
 }
 
-function readInitialThreadSidebarWidth(): number {
+const MOTION_SIDEBAR_WIDTH_KEY = "motion_sidebar_width";
+
+function readInitialThreadSidebarWidth(storageKey: string): number {
   try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
+    return resolveInitialThreadSidebarWidth(getLocalStorageItem(storageKey, Schema.Finite));
   } catch (error) {
     console.error("Could not read persisted thread sidebar width.", error);
     return resolveInitialThreadSidebarWidth(null);
@@ -436,7 +436,16 @@ export function AppSidebarLayout({
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
+  const motionNavigation = pathname === "/" || pathname.startsWith("/motion/");
+  const [threadWidth, setThreadWidth] = useState(() =>
+    readInitialThreadSidebarWidth(THREAD_SIDEBAR_WIDTH_STORAGE_KEY),
+  );
+  const [motionWidth, setMotionWidth] = useState(() =>
+    readInitialThreadSidebarWidth(MOTION_SIDEBAR_WIDTH_KEY),
+  );
+  const sidebarWidth = motionNavigation ? motionWidth : threadWidth;
+  const setSidebarWidth = motionNavigation ? setMotionWidth : setThreadWidth;
+  const widthKey = motionNavigation ? MOTION_SIDEBAR_WIDTH_KEY : THREAD_SIDEBAR_WIDTH_STORAGE_KEY;
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
@@ -444,7 +453,7 @@ export function AppSidebarLayout({
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
     try {
-      removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
+      removeLocalStorageItem(widthKey);
     } catch (error) {
       console.error("Could not clear persisted thread sidebar width.", error);
     }
@@ -490,7 +499,7 @@ export function AppSidebarLayout({
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
                   wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                storageKey: widthKey,
                 onResize: setSidebarWidth,
               }}
               style={windowControlsInsetStyle}

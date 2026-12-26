@@ -219,7 +219,7 @@ vi.mock("../lib/t3ProjectFileDefaults", () => ({
   peekT3ProjectFile: () => undefined,
 }));
 vi.mock("../lib/utils", () => ({
-  newDraftId: () => "draft-delayed",
+  newDraftId: vi.fn(() => "draft-delayed"),
   newThreadId: () => "thread-delayed",
 }));
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
@@ -266,6 +266,7 @@ import {
   resolveDefaultProjectRef,
   useNewThreadHandler,
 } from "./useHandleNewThread";
+import { newDraftId } from "../lib/utils";
 
 describe.each([
   ["new", null],
@@ -279,6 +280,21 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("creates a distinct blank draft for each explicit new creation", async () => {
+    testState.reset(draft);
+    vi.mocked(newDraftId)
+      .mockReturnValueOnce("draft-mewq-first" as never)
+      .mockReturnValueOnce("draft-mewq-second" as never);
+    const project = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const start = useNewThreadHandler();
+    const first = await start(project, { freshDraft: true });
+    const second = await start(project, { freshDraft: true });
+
+    expect(first?.draftId).not.toBe(second?.draftId);
+    expect(first?.draftId).not.toBe(draft?.draftId);
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  });
+
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({

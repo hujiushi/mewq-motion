@@ -1,0 +1,38 @@
+[data-motion-export-hatching] {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    var(--mewq-divider) 5px 6px
+  );
+}
+
+[data-motion-selected]::after {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 2px solid #d0ee82;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #293317;
+  content: "";
+  pointer-events: none;
+}
+
+[data-motion-selection-check] {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+  background: #d0ee82;
+  color: #202b10;
+}
+
+@media (forced-colors: active) {
+  [data-motion-selected]::after {
+    border-color: Highlight;
+  }
+}

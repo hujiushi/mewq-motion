@@ -73,6 +73,21 @@ describe("getOnboardingProviderState", () => {
 });
 
 describe("resolveOnboardingProviderLoginCommand", () => {
+  it("signs in with the detected Windows Codex executable when using automatic discovery", () => {
+    const provider: ServerProvider = {
+      ...readyCodex,
+      runtimeExecutable: {
+        source: "local-install",
+        path: "C:\\Users\\Jane's account\\AppData\\Local\\OpenAI\\Codex\\bin\\0123456789abcdef\\codex.exe",
+      },
+    };
+    expect(
+      resolveOnboardingProviderLoginCommand(provider, DEFAULT_SERVER_SETTINGS, "windows"),
+    ).toBe(
+      "& 'C:\\Users\\Jane''s account\\AppData\\Local\\OpenAI\\Codex\\bin\\0123456789abcdef\\codex.exe' login",
+    );
+  });
+
   it("uses the selected Codex account binary", () => {
     const provider = { ...readyCodex, instanceId: ProviderInstanceId.make("codex_work") };
 

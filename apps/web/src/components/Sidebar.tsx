@@ -87,7 +87,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useLocation, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -259,6 +259,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { MewqNavigation } from "./motion/MewqNavigation";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipProvider, TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -927,6 +928,35 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 }
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+  const developerMode = useClientSettings((settings) => settings.motionDeveloperMode);
+  const simple = useLocation({
+    select: ({ pathname }) => pathname.startsWith("/motion/") || pathname === "/",
+  });
+  if (developerMode && !simple) return <ProfessionalSidebar routeReveal={routeReveal} />;
+  return <MotionSidebar />;
+}
+
+function MotionSidebar() {
+  const router = useRouter();
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (
+    <SidebarFolderDrop>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarContent>
+        <MewqNavigation
+          onNewCreation={() => {
+            if (isMobile) setOpenMobile(false);
+            void router.navigate({ to: "/motion/$section", params: { section: "home" } });
+          }}
+          onOpenFolder={() => openCommandPalette({ open: "add-project" })}
+        />
+      </SidebarContent>
+      <SidebarChromeFooter />
+    </SidebarFolderDrop>
+  );
+}
+
+function ProfessionalSidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -3041,7 +3071,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : null;
 
-  const handleNewThreadClick = (event?: ReactMouseEvent) => {
+  const handleNewThreadClick = (event?: ReactMouseEvent, motion = false) => {
+    const startThread: typeof handleNewThread = motion
+      ? (projectRef) => handleNewThread(projectRef, { freshDraft: true })
+      : handleNewThread;
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
@@ -3050,10 +3083,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(scopedProjectRef);
+      void startThread(scopedProjectRef);
       return;
     }
     if (
+      (motion && !event?.shiftKey) ||
       shouldCreateNewThreadInCurrentProject(
         event?.shiftKey ?? false,
         scopeGroups.length,
@@ -3066,14 +3100,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
-        handleNewThread,
+        handleNewThread: startThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started) openCommandPalette({ open: "new-thread-in", freshDraft: motion });
       });
       return;
     }
     if (isMobile) setOpenMobile(false);
-    openCommandPalette({ open: "new-thread-in" });
+    openCommandPalette({ open: "new-thread-in", freshDraft: motion });
   };
 
   const newThreadShortcutLabel =
@@ -3090,6 +3124,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <MewqNavigation
+              onNewCreation={(event) => {
+                if (event.shiftKey) handleNewThreadClick(event, true);
+                else {
+                  if (isMobile) setOpenMobile(false);
+                  void router.navigate({ to: "/motion/$section", params: { section: "home" } });
+                }
+              }}
+              onOpenFolder={openAddProjectCommandPalette}
+            />
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={

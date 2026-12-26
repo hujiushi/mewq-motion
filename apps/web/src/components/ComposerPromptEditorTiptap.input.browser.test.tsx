@@ -18,6 +18,7 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import type { Editor } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -549,6 +550,19 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   });
   expect(editor.state.doc.textContent).toBe(value.replace("$babysit", ""));
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
+it("removes one inline reference while keeping the surrounding text and other references", async () => {
+  const path = serializeComposerFileLink("brief.md");
+  await using screen = await mountEditor(`Use ${path} and $babysit for this scene.`, true, [
+    babysit,
+  ]);
+  await screen.getByRole("button", { name: "Remove brief.md" }).click();
+  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe(
+    "Use  and $babysit for this scene.",
+  );
+  await screen.getByRole("button", { name: /remove babysit/i }).click();
+  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe("Use  and  for this scene.");
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time
@@ -1264,7 +1278,7 @@ describe("composer context undo lifetime", () => {
     async (key) => {
       await using composer = await mountComposer("", true);
       composer
-        .getByRole("button", { name: /notes\.txt/ })
+        .getByRole("button", { name: /^File attachment, notes\.txt/ })
         .element()
         .focus();
       await userEvent.keyboard(`{${key}}`);

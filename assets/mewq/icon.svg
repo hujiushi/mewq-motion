@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="plate" x1="15" y1="9" x2="115" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F0F9D8"/>
+      <stop offset="1" stop-color="#B9DC73"/>
+    </linearGradient>
+    <linearGradient id="coal" x1="34" y1="24" x2="98" y2="106" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#33424A"/>
+      <stop offset="1" stop-color="#121A20"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#plate)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="28.5" stroke="#859D50" stroke-opacity=".25"/>
+  <path fill="url(#coal)" d="M53 102C38 102 26 95 22 84C17 74 20 62 26 55C31 48 33 43 29 40C26 37 21 40 17 41C13 42 11 38 14 34C20 25 33 23 42 29C52 36 49 49 41 60C36 66 35 72 38 79C41 84 46 86 54 86L53 102Z"/>
+  <path fill="url(#coal)" d="M42 61L41 37C41 33 44 32 47 34L64 47C71 45 78 45 84 47L101 34C104 32 107 33 107 37L106 60C112 69 113 81 109 90C103 102 92 108 78 109C75 113 71 113 66 109C52 108 41 101 36 92C31 81 34 69 42 61Z"/>
+  <path fill="#51616A" d="M46 43L55 50L47 55L46 43ZM101 43L92 50L100 55L101 43Z"/>
+  <circle cx="58" cy="75" r="9" fill="#F9D578"/>
+  <circle cx="88" cy="75" r="9" fill="#F9D578"/>
+  <circle cx="59.5" cy="74" r="5.8" fill="#182128"/>
+  <circle cx="89.5" cy="74" r="5.8" fill="#182128"/>
+  <circle cx="61" cy="71.5" r="2" fill="#FFF8DE"/>
+  <circle cx="91" cy="71.5" r="2" fill="#FFF8DE"/>
+  <path fill="#F0A591" d="M68.5 88C67.5 86.8 68.5 85.3 70 85.3H76C77.5 85.3 78.5 86.8 77.5 88L74.4 90.6A2 2 0 0 1 71.6 90.6L68.5 88Z"/>
+</svg>

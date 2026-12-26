@@ -94,6 +94,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly developerMode?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -177,13 +178,35 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
+const CREATOR_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+  {
+    heading: msg("Preferences"),
+    headingHidden: true,
+    paths: ["/settings/general", "/settings/appearance", "/settings/keybindings", "/settings/voice"],
+  },
+  {
+    heading: msg("Agents"),
+    paths: ["/settings/providers"],
+  },
+  {
+    heading: msg("More"),
+    headingHidden: true,
+    paths: ["/settings/maintenance", "/settings/about"],
+  },
+];
+
+const CREATOR_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set(
+  CREATOR_SETTINGS_NAV_GROUPS.flatMap((group) => group.paths),
+);
+
 const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
   ...group,
   paths: group.paths.filter((path) => path !== "/settings/secrets"),
 }));
 
 /** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, developerMode = false) {
+  if (!developerMode) return CREATOR_SETTINGS_NAV_GROUPS;
   return hasSecretProvidersEnvironment
     ? ALL_SETTINGS_NAV_GROUPS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
@@ -253,6 +276,16 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "developer-mode",
+    title: msg("Developer mode"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "git branch terminal pull requests issues usage advanced ide coding workspace sidebar settings",
+      ),
+    ],
+  },
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1679,6 +1712,7 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
+      (availability.developerMode !== false || CREATOR_SETTINGS_PATHS.has(item.to)) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&

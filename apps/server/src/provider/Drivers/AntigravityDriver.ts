@@ -573,6 +573,11 @@ export const AntigravityDriver: ProviderDriver<
           title: "Google Antigravity",
           version: executable.version ?? "unknown",
         },
+        runtimeExecutable: {
+          path: executable.executablePath,
+          source: executable.source,
+          ...(executable.recoveredFromManaged ? { recoveredFromManaged: true } : {}),
+        },
       };
     });
 

@@ -5,6 +5,10 @@ import {
 } from "./components/chat/composerAttachmentFiles";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  motionTemplateDraftSchema,
+  type MewqMotionDraftOptions,
+} from "@t3tools/shared/motionTemplates";
+import {
   ResponseContextRecord,
   ElementContextDetails,
   DEFAULT_MODEL,
@@ -12,6 +16,7 @@ import {
   defaultInstanceIdForDriver,
   EnvironmentId,
   ModelSelection,
+  MotionVideoTarget,
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
@@ -336,8 +341,13 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+const isMewqMotionDraftSelection = Schema.is(motionTemplateDraftSchema);
+const isMotionVideoTarget = Schema.is(MotionVideoTarget);
+
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
+  mewqMotion: Schema.optionalKey(motionTemplateDraftSchema),
+  motionInstructionTarget: Schema.optionalKey(MotionVideoTarget),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
   terminalContexts: Schema.optionalKey(Schema.Array(PersistedTerminalContextDraft)),
@@ -465,6 +475,8 @@ const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler
 
 export interface ComposerThreadDraftState {
   prompt: string;
+  mewqMotion?: MewqMotionDraftOptions | null;
+  motionInstructionTarget?: MotionVideoTarget | null;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
   nonPersistedImageIds: string[];
@@ -491,6 +503,7 @@ export function composerDraftHasUserContent(
   }
   return (
     draft.prompt.trim().length > 0 ||
+    draft.mewqMotion != null ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -643,6 +656,11 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  setMotionInstructionTarget: (threadRef: ComposerThreadTarget, target: MotionVideoTarget) => void;
+  setMewqMotionOptions: (
+    threadRef: ComposerThreadTarget,
+    selection: MewqMotionDraftOptions | null,
+  ) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -894,6 +912,8 @@ const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>(
 
 const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   prompt: "",
+  mewqMotion: null,
+  motionInstructionTarget: null,
   images: EMPTY_IMAGES,
   files: EMPTY_FILES,
   nonPersistedImageIds: EMPTY_IDS,
@@ -913,6 +933,8 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
 function createEmptyThreadDraft(): ComposerThreadDraftState {
   return {
     prompt: "",
+    mewqMotion: null,
+    motionInstructionTarget: null,
     images: [],
     files: [],
     nonPersistedImageIds: [],
@@ -1028,6 +1050,7 @@ function normalizeTerminalContextsForThread(
 function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   return (
     draft.prompt.length === 0 &&
+    draft.mewqMotion == null &&
     draft.images.length === 0 &&
     draft.files.length === 0 &&
     draft.persistedAttachments.length === 0 &&
@@ -2151,6 +2174,9 @@ function normalizePersistedDraftsByThreadId(
       continue;
     }
     const draftCandidate = draftValue as PersistedComposerThreadDraftState;
+    const mewqMotion = isMewqMotionDraftSelection(draftCandidate.mewqMotion)
+      ? draftCandidate.mewqMotion
+      : null;
     const promptCandidate = typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "";
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
@@ -2287,6 +2313,7 @@ function normalizePersistedDraftsByThreadId(
       Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
     if (
       promptCandidate.length === 0 &&
+      mewqMotion === null &&
       attachments.length === 0 &&
       files.length === 0 &&
       terminalContexts.length === 0 &&
@@ -2315,6 +2342,10 @@ function normalizePersistedDraftsByThreadId(
             })();
     nextDraftsByThreadKey[normalizedThreadKey] = {
       prompt,
+      ...(mewqMotion ? { mewqMotion } : {}),
+      ...(prompt.trim() && isMotionVideoTarget(draftCandidate.motionInstructionTarget)
+        ? { motionInstructionTarget: draftCandidate.motionInstructionTarget }
+        : {}),
       attachments,
       ...(files.length > 0 ? { files } : {}),
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
@@ -2341,6 +2372,7 @@ function normalizePersistedDraftsByThreadId(
 function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraftState): boolean {
   return (
     draft.prompt.trim().length > 0 ||
+    draft.mewqMotion !== undefined ||
     draft.attachments.length > 0 ||
     (draft.files?.length ?? 0) > 0 ||
     (draft.terminalContexts?.length ?? 0) > 0 ||
@@ -2421,6 +2453,7 @@ export function partializeComposerDraftStoreState(
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
       draft.prompt.length === 0 &&
+      draft.mewqMotion == null &&
       draft.persistedAttachments.length === 0 &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
@@ -2437,6 +2470,10 @@ export function partializeComposerDraftStoreState(
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
+      ...(draft.mewqMotion ? { mewqMotion: draft.mewqMotion } : {}),
+      ...(draft.prompt.trim() && draft.motionInstructionTarget
+        ? { motionInstructionTarget: draft.motionInstructionTarget }
+        : {}),
       attachments: draft.persistedAttachments,
       ...(draft.files.length > 0
         ? {
@@ -2757,8 +2794,12 @@ function toHydratedThreadDraft(
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
-      ...files.map(fileContextReference),
+      ...files
+        .filter(({ id }) => id !== persistedDraft.mewqMotion?.musicAttachmentId)
+        .map(fileContextReference),
     ]),
+    mewqMotion: persistedDraft.mewqMotion ?? null,
+    motionInstructionTarget: persistedDraft.motionInstructionTarget ?? null,
     images: hydrateImagesFromPersisted(persistedDraft.attachments),
     files,
     nonPersistedImageIds: [],
@@ -3322,6 +3363,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
+              ...(!prompt.trim() && { motionInstructionTarget: null }),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -3330,6 +3372,32 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setMotionInstructionTarget: (threadRef, motionInstructionTarget) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => {
+            const draft = state.draftsByThreadKey[threadKey];
+            if (!draft?.prompt.trim()) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: { ...draft, motionInstructionTarget },
+              },
+            };
+          });
+        },
+        setMewqMotionOptions: (threadRef, selection) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const nextDraft = { ...existing, mewqMotion: selection };
+            const draftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete draftsByThreadKey[threadKey];
+            else draftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey };
           });
         },
         setTerminalContexts: (threadRef, contexts) => {
@@ -3796,11 +3864,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
-            if (!current?.files.some((file) => file.id === fileId)) {
+            if (!current) return state;
+            let mewqMotion = current.mewqMotion;
+            if (mewqMotion?.musicAttachmentId === fileId) {
+              const {
+                musicAttachmentId: _id,
+                musicDurationSeconds: _seconds,
+                durationMode: _mode,
+                ...options
+              } = mewqMotion;
+              mewqMotion = options;
+            } else if (!current.files.some((file) => file.id === fileId)) {
               return state;
             }
             const nextDraft = {
               ...current,
+              ...(mewqMotion === undefined ? {} : { mewqMotion }),
               prompt: removeInlineContextReference(
                 current.prompt,
                 toKindScopedComposerContextId("file", fileId),
@@ -4488,6 +4567,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               files: [],
               nonPersistedImageIds: [],
               persistedAttachments: [],
+              motionInstructionTarget: null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

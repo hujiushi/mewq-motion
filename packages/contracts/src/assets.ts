@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
 import { ProjectFaviconPath } from "./project.ts";
+import { MotionPersonalTemplateRef } from "./motionPersonalTemplates.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
 
@@ -27,6 +28,10 @@ export const NativeAppIconReference = Schema.Union([
 export type NativeAppIconReference = typeof NativeAppIconReference.Type;
 
 export const AssetResource = Schema.Union([
+  Schema.TaggedStruct("motion-template-media", {
+    template: MotionPersonalTemplateRef,
+    media: Schema.Literals(["sample", "cover", "reference", "alternate"]),
+  }),
   Schema.TaggedStruct("workspace-file", {
     threadId: ThreadId,
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
@@ -35,6 +40,12 @@ export const AssetResource = Schema.Union([
     threadId: ThreadId,
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
+    downloadName: Schema.optionalKey(
+      TrimmedNonEmptyString.check(
+        Schema.isMaxLength(255),
+        Schema.isPattern(/^[^\\/:*?"<>|\r\n]+$/u),
+      ),
+    ),
     // Written relative to the thread's workspace, so only that host's file is meant.
     hostOnly: Schema.optionalKey(Schema.Literal(true)),
   }),

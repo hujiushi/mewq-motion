@@ -49,7 +49,7 @@ import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaul
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
@@ -60,6 +60,15 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import type { MewqMotionDraftOptions } from "@t3tools/shared/composerContextReferences";
+
+export type MotionLaunch = "reference" | "edit" | "grade" | "chat";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    motionLaunch?: MotionLaunch;
+  }
+}
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -141,6 +150,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      freshDraft?: boolean;
+      motionLaunch?: MotionLaunch;
+      carryFrom?: ThreadRouteTarget;
+      mewqMotion?: MewqMotionDraftOptions;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
     },
@@ -160,6 +173,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
       setModelSelection,
+      setMewqMotionOptions,
       setPrompt,
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
@@ -169,15 +183,16 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt(draftId, options.prompt);
     };
     const currentRouteTarget = getCurrentRouteTarget();
+    const carrySourceTarget = options?.carryFrom ?? currentRouteTarget;
     const carrySourceShell =
-      currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
+      carrySourceTarget?.kind === "server" ? readThreadShell(carrySourceTarget.threadRef) : null;
     const carrySourceDraft =
-      currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
-    const carrySourceComposer = currentRouteTarget
+      carrySourceTarget?.kind === "draft" ? getDraftSession(carrySourceTarget.draftId) : null;
+    const carrySourceComposer = carrySourceTarget
       ? getComposerDraft(
-          currentRouteTarget.kind === "server"
-            ? currentRouteTarget.threadRef
-            : currentRouteTarget.draftId,
+          carrySourceTarget.kind === "server"
+            ? carrySourceTarget.threadRef
+            : carrySourceTarget.draftId,
         )
       : null;
     const composerActiveProvider = draftModelSelectionApplies(
@@ -228,10 +243,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
-        projectDefaultSelection: projectDefaultModelSelection ?? null,
+        projectDefaultSelection:
+          options?.carryFrom && carryModelSelection ? null : projectDefaultModelSelection,
         carrySelection: carryModelSelection,
-        carrySourceDraftId:
-          currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
+        carrySourceDraftId: carrySourceTarget?.kind === "draft" ? carrySourceTarget.draftId : null,
         destinationDraftId,
       });
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
@@ -337,7 +352,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (emptyStoredDraftThread) {
+    if (emptyStoredDraftThread && !options?.freshDraft) {
       return (async () => {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
@@ -413,6 +428,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !options?.freshDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -463,9 +479,11 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
+      if (options?.mewqMotion) setMewqMotionOptions(draftId, options.mewqMotion);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",
+        ...(options?.motionLaunch ? { state: { motionLaunch: options.motionLaunch } } : {}),
         params: { draftId },
         replace: options?.replace ?? false,
       });

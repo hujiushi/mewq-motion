@@ -1,7 +1,17 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { m } from "~/i18n/messages";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { mewqMotionWorkflowRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  getMotionTemplateBrief,
+  MOTION_TEMPLATE_MAX_SECONDS,
+  MOTION_TEMPLATE_MIN_SECONDS,
+} from "@t3tools/shared/motionTemplates";
+import { motionTemplateFieldCopy } from "../motion/motionTemplateCopy";
+import { rememberMotionCreationRecipe } from "../motion/motionCreationRecipe";
+import { isSameMotionVideoTarget } from "../motion/motionVideoSelection";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -25,6 +35,7 @@ import {
   DEFAULT_MODEL,
   type EnvironmentId,
   type ModelSelection,
+  type MotionVideoTarget,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -63,7 +74,6 @@ import {
   collapseExpandedComposerCursor,
 } from "../../composer-logic";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -92,6 +102,7 @@ import {
 } from "../../lib/composerContextReferences";
 import {
   buildMessageContext,
+  fileContextReference,
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
@@ -212,6 +223,7 @@ interface ComposerSendInput {
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
   readonly activeMessageCount: number;
+  readonly motionTarget?: MotionVideoTarget | undefined;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
@@ -315,6 +327,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
     activeMessageCount,
+    motionTarget,
     isServerThread,
     isLocalDraftThread,
     isGitRepo,
@@ -427,8 +440,10 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    submittedMotion?: { readonly target: MotionVideoTarget | undefined },
   ) => {
     e?.preventDefault();
+    const submittedMotionTarget = submittedMotion ? submittedMotion.target : motionTarget;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -561,6 +576,7 @@ export function useComposerSend(input: ComposerSendInput) {
         sendCtx = {
           ...sendCtx,
           prompt: promptAtSend,
+          mewqMotion: detachedOverride ? sendCtx.mewqMotion : draftAfterHold.mewqMotion,
           images: draftAfterHold.images,
           files: draftAfterHold.files,
           terminalContexts: draftAfterHold.terminalContexts,
@@ -809,7 +825,80 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedProviderModels: ctxSelectedProviderModels,
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
+      selectedProviderSkills: ctxSelectedProviderSkills,
+      mewqMotion,
     } = sendCtx;
+    const canSendMotionWorkflow =
+      !activeProjectIsScratch &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      pendingApprovalsRef.current.length === 0 &&
+      !promptAtSend.trimStart().startsWith("/");
+    const instructionTarget = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.motionInstructionTarget;
+    if (
+      instructionTarget &&
+      !queuedRunEdit.isEditing &&
+      !directAnnotation &&
+      (!canSendMotionWorkflow || !isSameMotionVideoTarget(instructionTarget, submittedMotionTarget))
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("This draft targets another video version.")),
+          description: m(
+            msg("Switch back to that version or clear the message to start a new task."),
+          ),
+        }),
+      );
+      return;
+    }
+    const taskMotionTarget = canSendMotionWorkflow
+      ? (submittedMotionTarget ?? instructionTarget ?? undefined)
+      : undefined;
+    const templateBrief = getMotionTemplateBrief(
+      canSendMotionWorkflow ? mewqMotion : null,
+      composerFiles,
+    );
+    if (templateBrief.status === "invalid") {
+      const missing = Object.keys(templateBrief.errors).find(
+        (key) => key !== "music" && key !== "duration" && key in motionTemplateFieldCopy,
+      ) as keyof typeof motionTemplateFieldCopy | undefined;
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Complete the template before sending.")),
+          description: missing
+            ? m(
+                msg("Review the template field: {field}.", {
+                  field: m(motionTemplateFieldCopy[missing]),
+                }),
+              )
+            : templateBrief.errors.music
+              ? m(
+                  msg(
+                    "The selected music file is unavailable. Pick it again or use automatic music.",
+                  ),
+                )
+              : templateBrief.errors.musicDuration === "required"
+                ? m(msg("Choose a music file to match its duration."))
+                : templateBrief.errors.musicDuration
+                  ? m(
+                      msg(
+                        "Choose music with a readable duration or enter the video length manually.",
+                      ),
+                    )
+                  : m(
+                      msg("Enter a duration between {min} and {max} seconds.", {
+                        min: MOTION_TEMPLATE_MIN_SECONDS,
+                        max: MOTION_TEMPLATE_MAX_SECONDS,
+                      }),
+                    ),
+        }),
+      );
+      return;
+    }
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -819,11 +908,20 @@ export function useComposerSend(input: ComposerSendInput) {
       });
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
-    const draftPrompt = directAnnotation
+    let draftPrompt = directAnnotation
       ? ensureInlineContextReferences(promptAtSend, [
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptAtSend;
+    if (templateBrief.status === "ready") {
+      if (!draftPrompt.trim())
+        draftPrompt = m(msg("Create a video about {subject}.", { subject: templateBrief.subject }));
+      const music = composerFiles.find(({ id }) => id === mewqMotion?.musicAttachmentId);
+      if (music)
+        draftPrompt = ensureInlineContextReferences(draftPrompt, [fileContextReference(music)]);
+    } else if (canSendMotionWorkflow && mewqMotion?.personalTemplate && !draftPrompt.trim()) {
+      draftPrompt = m(msg("Create a video with the selected personal template."));
+    }
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
@@ -1028,7 +1126,7 @@ export function useComposerSend(input: ComposerSendInput) {
       resumeCompactionTokens,
       keepFullHistory,
       phase,
-      dispatchMode,
+      dispatchMode: taskMotionTarget ? "queue" : dispatchMode,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
@@ -1074,8 +1172,12 @@ export function useComposerSend(input: ComposerSendInput) {
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
-    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
-      buildMessageContext({
+    const motionWorkflow =
+      canSendMotionWorkflow && (mewqMotion || taskMotionTarget || activeMessageCount === 0)
+        ? mewqMotionWorkflowRecord(mewqMotion ?? undefined, taskMotionTarget)
+        : null;
+    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) => {
+      const context = buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
@@ -1087,6 +1189,10 @@ export function useComposerSend(input: ComposerSendInput) {
           attachmentId: attachmentIds[index] ?? attachment.id,
         })),
       });
+      return motionWorkflow
+        ? { version: 1 as const, records: [...(context?.records ?? []), motionWorkflow] }
+        : context;
+    };
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
@@ -1627,6 +1733,27 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (
+          motionWorkflow &&
+          !instructionTarget &&
+          (mewqMotion?.template ||
+            mewqMotion?.personalTemplate ||
+            mewqMotion?.workflow ||
+            activeMessageCount === 0)
+        ) {
+          rememberMotionCreationRecipe(
+            { environmentId, projectId: activeProject.id },
+            {
+              submittedAt: messageCreatedAt,
+              draft: mewqMotion,
+              modelSelection: ctxSelectedModelSelection,
+              prompt: promptAtSend,
+              availableSkillNames: ctxSelectedProviderSkills
+                .filter(isProviderSkillUserInvocable)
+                .map(({ name }) => name),
+            },
+          );
+        }
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),
@@ -1671,7 +1798,6 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           handleNewThreadInActiveProject();
         }
-        void recordPromptSent(environmentId);
       }
     }
 
@@ -1734,6 +1860,12 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (mewqMotion)
+          useComposerDraftStore.getState().setMewqMotionOptions(composerDraftTarget, mewqMotion);
+        if (instructionTarget)
+          useComposerDraftStore
+            .getState()
+            .setMotionInstructionTarget(composerDraftTarget, instructionTarget);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerImagesRef.current = retryComposerImages;
@@ -1804,6 +1936,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
+    args[5] = { target: motionTarget };
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);

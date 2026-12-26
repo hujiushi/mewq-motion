@@ -17,6 +17,7 @@ import {
   currentDesktopBootstrapToken,
 } from "@t3tools/shared/desktopBootstrapToken";
 import * as TestClock from "effect/testing/TestClock";
+import * as Option from "effect/Option";
 
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./DesktopLocalEnvironmentAuth.ts";
@@ -77,7 +78,8 @@ describe("DesktopLocalEnvironmentAuth", () => {
             waitForReady: (timeout: Duration.Duration) =>
               Deferred.succeed(waiting, undefined).pipe(
                 Effect.andThen(Deferred.await(ready)),
-                Effect.timeout(timeout),
+                Effect.timeoutOption(timeout),
+                Effect.map((result) => Option.getOrElse(result, () => false)),
               ),
           },
         ]),
@@ -88,6 +90,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
 
       const [first, second] = yield* Effect.gen(function* () {
         const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
+        const stalled = yield* auth.getBearerToken.pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(waiting);
+        yield* TestClock.adjust(Duration.minutes(4));
+        assert.strictEqual(
+          (yield* Fiber.join(stalled))._tag,
+          "DesktopLocalEnvironmentAuthBackendNotConfiguredError",
+        );
         const tokens = yield* Effect.all([auth.getBearerToken, auth.getBearerToken]).pipe(
           Effect.forkChild,
         );

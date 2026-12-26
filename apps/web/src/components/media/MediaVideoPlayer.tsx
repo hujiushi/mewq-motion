@@ -2,7 +2,7 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
@@ -20,6 +20,8 @@ interface MediaVideoPlayerProps {
   readonly revision?: string | null | undefined;
   readonly preload?: "visible" | "metadata" | undefined;
   readonly autoPlay?: boolean | undefined;
+  readonly initialTime?: number | undefined;
+  readonly showPlayButton?: boolean | undefined;
   readonly onOpen?: (() => void) | undefined;
   readonly className?: string | undefined;
   readonly videoClassName?: string | undefined;
@@ -39,6 +41,8 @@ export function MediaVideoPlayer({
   revision = null,
   preload = "visible",
   autoPlay = false,
+  initialTime = 0,
+  showPlayButton = false,
   onOpen,
   className,
   videoClassName,
@@ -49,6 +53,7 @@ export function MediaVideoPlayer({
   actionsSource,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playbackSource, setPlaybackSource] = useState<{
     src: string;
     revision: string | null;
@@ -77,6 +82,7 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    videoRef.current = video;
     const pauseWhenHidden = () => {
       // Native fullscreen can hide the inline page while this video is still visible.
       const fullscreen =
@@ -88,6 +94,7 @@ export function MediaVideoPlayer({
     document.addEventListener("fullscreenchange", pauseWhenHidden);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
     return () => {
+      videoRef.current = null;
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       document.removeEventListener("fullscreenchange", pauseWhenHidden);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
@@ -178,7 +185,16 @@ export function MediaVideoPlayer({
           )}
           style={style}
           onLoadedMetadata={(event) => {
-            prepareVideoFirstFrame(event.currentTarget);
+            const video = event.currentTarget;
+            if (
+              initialTime > 0 &&
+              Number.isFinite(initialTime) &&
+              Number.isFinite(video.duration)
+            ) {
+              video.currentTime = Math.min(initialTime, Math.max(0, video.duration - 0.001));
+            } else {
+              prepareVideoFirstFrame(video);
+            }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
           onPlay={() => {
@@ -211,6 +227,15 @@ export function MediaVideoPlayer({
           <span className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white">
             <PlayIcon aria-hidden className="size-4 fill-current" />
           </span>
+        </button>
+      ) : showPlayButton && src !== null && !failed && !playing ? (
+        <button
+          type="button"
+          aria-label={label ? gt("Play {name}", { name: label }) : gt("Play video")}
+          onClick={() => void videoRef.current?.play().catch(() => undefined)}
+          className="absolute top-1/2 left-1/2 grid size-12 -translate-1/2 cursor-pointer place-items-center rounded-full border border-white/20 bg-black/65 text-white shadow-md hover:bg-black/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        >
+          <PlayIcon aria-hidden className="size-5 fill-current" />
         </button>
       ) : null}
     </span>

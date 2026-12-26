@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import { MewqStorageSettings } from "../motion/MewqStorageSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -36,10 +37,16 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import {
+  APP_BASE_NAME,
+  APP_VERSION,
+  HOSTED_APP_CHANNEL,
+  HOSTED_APP_CHANNEL_LABEL,
+} from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { MewqLicenseSettings } from "./MewqLicenseSettings";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -858,6 +865,39 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="workspace" title={gt("Workspace")}>
+        <SettingsRow
+          {...setting("developer-mode")}
+          description={
+            <T>
+              Show developer tools such as Git branches, terminal, pull requests, and advanced IDE
+              settings.
+            </T>
+          }
+          resetAction={
+            settings.motionDeveloperMode !== DEFAULT_UNIFIED_SETTINGS.motionDeveloperMode ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset developer mode to default")}
+                onClick={() =>
+                  updateSettings({
+                    motionDeveloperMode: DEFAULT_UNIFIED_SETTINGS.motionDeveloperMode,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.motionDeveloperMode}
+              onCheckedChange={(checked) =>
+                updateSettings({ motionDeveloperMode: Boolean(checked) })
+              }
+              aria-label={gt("Developer mode")}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="notifications" title={gt("Notifications")}>
         <NotificationSettings />
         <SettingsRow
@@ -2385,9 +2425,15 @@ export function MaintenanceSettingsPanel() {
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
 
   return (
     <SettingsPageContainer>
+      {isElectron && primaryEnvironmentId ? (
+        <SettingsSection id="motion-storage" title={gt("Motion work folder")}>
+          <MewqStorageSettings environmentId={primaryEnvironmentId} />
+        </SettingsSection>
+      ) : null}
       <SettingsSection id="updates" title={gt("Updates")}>
         <SettingsRow
           serverScoped
@@ -2581,12 +2627,17 @@ export function AboutSettingsPanel() {
         )}
       </SettingsSection>
 
+      {window.desktopBridge?.motionLicense && (
+        <MewqLicenseSettings license={window.desktopBridge.motionLicense} />
+      )}
       <SettingsSection id="legal" title={gt("Legal")}>
         <SettingsRow
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt("How we handle your data, including the anonymous usage data T3 Code collects.")
+              ? gt("How we handle your data, including the anonymous usage data {app} collects.", {
+                  app: APP_BASE_NAME,
+                })
               : gt("How we handle your data. {telemetryOff}", { telemetryOff })
           }
           control={
@@ -2601,7 +2652,9 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt("Notices for dependencies, assets, and optional tools used by T3 Code.")}
+          description={gt("Notices for dependencies, assets, and optional tools used by {app}.", {
+            app: APP_BASE_NAME,
+          })}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

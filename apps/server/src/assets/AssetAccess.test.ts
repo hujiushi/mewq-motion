@@ -316,6 +316,7 @@ describe("AssetAccess", () => {
           const filePath = path.join(directory, name);
           yield* fs.writeFileString(filePath, "shared file bytes");
           const requested = directory === root ? name : filePath;
+          const downloadName = !draft && name === "data.csv" ? "exported-data.csv" : name;
           const resource = draft
             ? {
                 _tag: "draft-workspace-file" as const,
@@ -328,6 +329,7 @@ describe("AssetAccess", () => {
                 threadId: ThreadId.make("thread-1"),
                 path: requested,
                 disposition: "attachment" as const,
+                ...(downloadName !== name && { downloadName }),
               };
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -337,12 +339,13 @@ describe("AssetAccess", () => {
           expect(asset).toMatchObject({
             kind: "file",
             download: true,
-            fileName: name,
+            fileName: downloadName,
             mimeType: "application/octet-stream",
           });
           if (asset?.kind !== "file") throw new Error("Expected a downloadable file");
           const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
           expect(response.headers.get("content-disposition")).toContain("attachment;");
+          expect(response.headers.get("content-disposition")).toContain(`filename="${downloadName}"`);
           expect(response.headers.get("content-type")).toBe("application/octet-stream");
           expect(yield* Effect.promise(() => response.text())).toBe("shared file bytes");
           expect(yield* resolveAsset(token, "sibling.docx")).toBeNull();

@@ -1,7 +1,9 @@
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
@@ -128,6 +130,11 @@ it("moves Tab through every settings section", async () => {
 });
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {
+  using stack = new DisposableStack();
+  const previous = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, motionDeveloperMode: true });
+
   await page.viewport(width, 800);
   await using _screen = await renderNav();
 
@@ -141,11 +148,25 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     );
   }
   const groups = page.getByRole("group").elements();
-  expect(groups).toHaveLength(settingsNavGroups(false).length);
+  expect(groups).toHaveLength(settingsNavGroups(false, true).length);
   for (const group of groups) {
     const first = group.querySelector("[data-settings-section]")?.textContent;
     const heading = document.getElementById(group.getAttribute("aria-labelledby") ?? "");
     expect(heading?.tagName, `the group starting at ${first} has no heading`).toBe("H3");
   }
   expect(page.getByRole("tree").query()).toBeNull();
+});
+
+it("shows only creator settings groups when developer mode is disabled", async () => {
+  using stack = new DisposableStack();
+  const previous = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, motionDeveloperMode: false });
+
+  await page.viewport(1280, 800);
+  await using _screen = await renderNav();
+
+  expect(page.getByRole("heading", { name: "Code", level: 3 }).query()).toBeNull();
+  expect(page.getByRole("heading", { name: "Connections", level: 3 }).query()).toBeNull();
+  expect(page.getByRole("group").elements()).toHaveLength(settingsNavGroups(false, false).length);
 });

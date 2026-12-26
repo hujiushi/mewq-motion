@@ -31,6 +31,7 @@ import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   CheckIcon,
+  ClapperboardIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   PlusIcon,
@@ -41,7 +42,7 @@ import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { MOBILE_APP_URL } from "../../branding";
+import { APP_BASE_NAME, MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
@@ -52,6 +53,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
+import { MewqTemplateSample } from "../motion/MewqTemplateSample";
 import {
   groupOnboardingProjects,
   partitionOnboardingProjects,
@@ -274,15 +276,21 @@ export function WelcomePage({
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-mewq-studio">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to T3 Code</T>
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 pt-8 pb-8 sm:px-6 sm:pt-14">
+            <h1 className="flex items-center gap-3 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              <span
+                aria-hidden
+                className="grid size-9 shrink-0 place-items-center rounded-lg bg-mewq-accent/10 text-mewq-accent"
+              >
+                <ClapperboardIcon className="size-5" />
+              </span>
+              <T>Welcome to MewQ Motion</T>
             </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
+            <p className="mt-2 text-sm wrap-anywhere text-muted-foreground sm:ms-12">
               <T>
                 Setting up{" "}
                 <span className="text-foreground">
@@ -291,7 +299,14 @@ export function WelcomePage({
                 .
               </T>
             </p>
-            <div className="mt-10 border-t border-border/60">
+            <div className="mt-4">
+              <MewqTemplateSample
+                environmentId={null}
+                title={gt("Sample video · Zhou Yu at Red Cliffs")}
+                demo
+              />
+            </div>
+            <div className="mt-5 divide-y divide-(--mewq-divider)/50 rounded-xl border border-(--mewq-divider)/70 bg-mewq-inspector/60 px-3 sm:px-4">
               <AgentsSection
                 environmentId={environmentId}
                 label={label}
@@ -319,7 +334,7 @@ export function WelcomePage({
                     <T>Set up one agent to start.</T>
                   </span>
                 )}
-                <Button disabled={!agentReady || isImporting} onClick={start}>
+                <Button variant="motion" disabled={!agentReady || isImporting} onClick={start}>
                   {isImporting
                     ? selected.length > 0
                       ? gt("Importing…")
@@ -347,12 +362,13 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const messages = useMessages();
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
   return (
-    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+    <p className="mt-auto pt-8 text-xs leading-relaxed text-muted-foreground">
       {telemetryOff === undefined ? (
         <T>
-          T3 Code collects anonymous usage data to improve the app. To opt out, see the{" "}
+          <Var>{APP_BASE_NAME}</Var> collects anonymous usage data to improve the app. To opt out,
+          see the{" "}
           <a
-            className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
+            className="underline decoration-current/40 underline-offset-2 hover:text-mewq-accent"
             href={PRIVACY_POLICY_URL}
             target="_blank"
             rel="noreferrer noopener"
@@ -367,7 +383,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
           <T>
             See the{" "}
             <a
-              className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
+              className="underline decoration-current/40 underline-offset-2 hover:text-mewq-accent"
               href={PRIVACY_POLICY_URL}
               target="_blank"
               rel="noreferrer noopener"
@@ -391,8 +407,8 @@ function WelcomeSection({
   readonly children: ReactNode;
 }) {
   return (
-    <section className="grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
-      <h2 className="text-sm leading-10 text-muted-foreground">{title}</h2>
+    <section className="grid grid-cols-1 gap-x-6 gap-y-1 py-3 sm:py-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
+      <h2 className="text-sm leading-6 font-medium text-foreground sm:leading-10">{title}</h2>
       <div className="min-w-0">{children}</div>
     </section>
   );
@@ -989,7 +1005,9 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             <SmartphoneIcon className="size-4" />
           </RowIcon>
           <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            <T>Use T3 Code on your phone</T>
+            <T>
+              Use <Var>{APP_BASE_NAME}</Var> on your phone
+            </T>
           </span>
           <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
             {open ? gt("Hide") : gt("Set up")}
@@ -997,7 +1015,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
           </CollapsibleTrigger>
         </div>
         <CollapsiblePanel>
-          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
+          <div className="flex flex-col items-center gap-4 pt-2 pb-3 sm:flex-row sm:gap-8 sm:pl-8">
             <ol className="min-w-0 flex-1 space-y-5">
               <PhoneStep step={1}>
                 <p className="text-sm text-foreground">
@@ -1015,7 +1033,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
                 size={124}
                 level="M"
                 marginSize={2}
-                title={gt("T3 Code app for iPhone and Android")}
+                title={gt("{app} app for iPhone and Android", { app: APP_BASE_NAME })}
               />
             </div>
           </div>

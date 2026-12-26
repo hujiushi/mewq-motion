@@ -408,7 +408,7 @@ function WorkspacePdfSaveAction(props: {
   );
 }
 
-function WorkspaceVideoPreview(props: {
+export function WorkspaceVideoPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -416,6 +416,8 @@ function WorkspaceVideoPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly showPlayButton?: boolean;
+  readonly className?: string;
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
@@ -443,13 +445,19 @@ function WorkspaceVideoPreview(props: {
   const latestUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
 
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4",
+        props.className,
+      )}
+    >
       <MediaVideoPlayer
         src={latestUrl}
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
         revision={revision}
         preload="metadata"
+        showPlayButton={props.showPlayButton}
         className="flex h-full min-h-0 w-full max-w-5xl items-center justify-center"
         videoClassName="aspect-auto max-h-full w-auto max-w-full"
         onRetry={refreshAssetUrl}
@@ -1742,6 +1750,7 @@ export default function FilePreviewPanel({
               workspaceRoot={cwd}
               name={relativePath}
               workspaceMutationId={workspaceMutationId}
+              showPlayButton
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview

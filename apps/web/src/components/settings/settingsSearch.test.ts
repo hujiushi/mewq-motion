@@ -71,7 +71,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
+  it("shows the Secrets page in nav and search only when an environment enables secret providers in developer mode", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -81,17 +81,32 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(enabled, true).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "1password",
         filterAvailableSettingsSearchItems({
           ...availability,
           hasSecretProvidersEnvironment: enabled,
+          developerMode: true,
         }),
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/secrets")).toBe(enabled);
       expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
     }
+    const creatorPaths = settingsNavGroups(true, false).flatMap((group) => group.paths);
+    expect(creatorPaths).toEqual([
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/keybindings",
+      "/settings/voice",
+      "/settings/providers",
+      "/settings/maintenance",
+      "/settings/about",
+    ]);
+    expect(searchSettings("developer mode")[0]).toMatchObject({
+      id: "developer-mode",
+      to: "/settings/general",
+    });
   });
 
   it("finds where subagents and side chats open by any of its names", () => {

@@ -812,6 +812,7 @@ export function ProviderInstanceCard({
   const m = useMessages();
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
+  const executable = enabled ? liveProvider?.runtimeExecutable : undefined;
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
@@ -1360,6 +1361,30 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt("Status")} status={statusContent} />
+        {executable ? (
+          <SettingsRow
+            title={gt("Executable")}
+            description={
+              executable.recoveredFromManaged
+                ? gt("Using a local executable because the managed runtime is unavailable.")
+                : undefined
+            }
+            status={
+              <div className="space-y-1 text-muted-foreground">
+                <p>
+                  {executable.source === "override"
+                    ? gt("Configured binary path")
+                    : executable.source === "managed"
+                      ? gt("Managed runtime")
+                      : executable.source === "path"
+                        ? gt("Found on PATH")
+                        : gt("Detected local installation")}
+                </p>
+                <code className="select-all [overflow-wrap:anywhere]">{executable.path}</code>
+              </div>
+            }
+          />
+        ) : null}
         <SettingsRow
           title={gt("Display name")}
           control={

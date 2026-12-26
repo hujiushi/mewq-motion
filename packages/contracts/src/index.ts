@@ -78,3 +78,8 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
+export * from "./motionTimeline.ts";
+export * from "./motionDelivery.ts";
+export * from "./motionPersonalTemplates.ts";
+export * from "./motionStyleKit.ts";
+export * from "./motionEdit.ts";

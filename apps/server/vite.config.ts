@@ -1,4 +1,8 @@
 import "vite-plus/test/config";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- publishes a completion marker from the bundler callback.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- publishes a completion marker from the bundler callback.
+import * as NodeFS from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
@@ -41,6 +45,9 @@ if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
 const packMode = process.env.T3CODE_PACK_EXE;
 const packBootstrap = packMode === "1" || packMode === "bootstrap";
 const packExecutable = packBootstrap || packMode === "bundle";
+const desktopDevBackendDir = packExecutable
+  ? undefined
+  : process.env.T3CODE_DESKTOP_DEV_BACKEND_DIR;
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
 // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
@@ -116,9 +123,25 @@ export default mergeConfig(
         : packExecutable
           ? ["src/binMain.ts"]
           : ["src/bin.ts", "src/claude-history-worker.ts", "src/process-launcher.ts"],
-      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
-      sourcemap: !packExecutable,
-      clean: true,
+      outDir: packBootstrap
+        ? "dist-exe"
+        : packExecutable
+          ? cliAssetDir
+          : (desktopDevBackendDir ?? "dist"),
+      sourcemap: !packExecutable && desktopDevBackendDir === undefined,
+      // A running desktop backend may still import a chunk from the previous successful build.
+      clean: desktopDevBackendDir === undefined,
+      ...(desktopDevBackendDir
+        ? {
+            async onSuccess() {
+              const buildId = NodeCrypto.randomUUID();
+              const readyPath = NodePath.join(desktopDevBackendDir, "build-ready");
+              const temporaryPath = `${readyPath}.${buildId}.tmp`;
+              await NodeFS.writeFile(temporaryPath, buildId);
+              await NodeFS.rename(temporaryPath, readyPath);
+            },
+          }
+        : {}),
       // SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
       ...(packExecutable ? { outputOptions: { codeSplitting: false } } : {}),
       ...(packMode === "1"

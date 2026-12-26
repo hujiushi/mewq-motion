@@ -105,6 +105,11 @@ export function getProviderStatusMessage(
   status: ServerProvider,
   resolve: MessageResolver = m,
 ): string {
+  if (status.driver === "antigravity" && !status.installed) {
+    return resolve(
+      msg("Install the Antigravity ACP runtime in provider settings to use this model."),
+    );
+  }
   if (
     status.auth.status !== "unauthenticated" &&
     status.compatibilityAdvisory?.status === "broken" &&
@@ -173,30 +178,38 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const needsAntigravitySetup = status.driver === "antigravity" && !status.installed;
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
-  const title = isUnauthenticated
-    ? gt("{provider} is unauthenticated", { provider: providerName })
-    : incompatible
-      ? incompatible.status === "broken"
-        ? gt("{provider} {version} is known to be broken", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-        : gt("{provider} {version} is unsupported", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-      : gt("{provider} provider status", { provider: providerName });
+  const title = needsAntigravitySetup
+    ? gt("Antigravity needs setup")
+    : isUnauthenticated
+      ? gt("{provider} is unauthenticated", { provider: providerName })
+      : incompatible
+        ? incompatible.status === "broken"
+          ? gt("{provider} {version} is known to be broken", {
+              provider: providerName,
+              version: status.version ?? "",
+            })
+          : gt("{provider} {version} is unsupported", {
+              provider: providerName,
+              version: status.version ?? "",
+            })
+        : gt("{provider} provider status", { provider: providerName });
   const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
   const isWarning =
-    incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
+    needsAntigravitySetup ||
+    (incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null));
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
       <Alert
         variant={isWarning ? "warning" : "error"}
-        role={incompatible && incompatible.status !== "broken" ? "status" : "alert"}
+        role={
+          needsAntigravitySetup || (incompatible && incompatible.status !== "broken")
+            ? "status"
+            : "alert"
+        }
         surface="glass"
         controlAlignment="first-line"
       >

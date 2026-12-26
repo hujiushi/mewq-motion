@@ -23,7 +23,7 @@ function quoteProviderBinary(
   ) {
     return binaryPath;
   }
-  if (platform === "windows") return `& '${binaryPath.replaceAll("'", "''")}'`;
+  if (platform === "windows") return `& '${binaryPath.replace(/['\u2018-\u201b]/gu, "$&$&")}'`;
   if (platform === "darwin" || platform === "linux") {
     if (binaryPath.startsWith("~/") || binaryPath.startsWith("~\\")) {
       return `~/'${binaryPath.slice(2).replaceAll("'", `'"'"'`)}'`;
@@ -79,7 +79,15 @@ export function resolveOnboardingProviderLoginCommand(
 
   if (provider.driver === "codex") {
     const config = decodeCodexSettings(instance?.config ?? {});
-    const binaryPath = Option.isSome(config) ? config.value.binaryPath : "codex";
+    const configuredPath = Option.isSome(config) ? config.value.binaryPath : "codex";
+    const runtime = provider.runtimeExecutable;
+    const binaryPath =
+      platform === "windows" &&
+      configuredPath === "codex" &&
+      (runtime?.source === "local-install" || runtime?.source === "path") &&
+      !/\p{Cc}/u.test(runtime.path)
+        ? runtime.path
+        : configuredPath;
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
   }
 

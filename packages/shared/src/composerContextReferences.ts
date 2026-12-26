@@ -1,5 +1,6 @@
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  motionDeliveryAgentInstructions,
   type ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
@@ -11,6 +12,13 @@ import {
 } from "@t3tools/contracts";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import * as Schema from "effect/Schema";
+import {
+  getMotionTemplateBrief,
+  motionTemplateDraftSchema,
+  motionTemplateStoryboard,
+  type MewqMotionDraftOptions,
+} from "./motionTemplates.ts";
 import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
@@ -391,12 +399,167 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+const MEWQ_MOTION_WORKFLOW_KIND = "mewq-motion-workflow";
+const MEWQ_MOTION_WORKFLOW_ID = toComposerContextId("mewq_motion_workflow");
+export type { MewqMotionDraftOptions } from "./motionTemplates.ts";
+const isMotionTemplateDraft = Schema.is(motionTemplateDraftSchema);
+
+export function mewqMotionWorkflowRecord(
+  { restoreRememberedMusic: _restoreRememberedMusic, ...options }: MewqMotionDraftOptions = {},
+  motionVideo?: import("./motionPaths.ts").MotionVideoTarget,
+): ComposerContextRecord {
+  return {
+    version: 1,
+    kind: MEWQ_MOTION_WORKFLOW_KIND,
+    contextId: MEWQ_MOTION_WORKFLOW_ID,
+    label: "MewQ Motion",
+    payload: { mode: "create-video", ...options, ...(motionVideo && { motionVideo }) },
+  };
+}
+
+function appendMewqMotionWorkflow(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): string {
+  const record = records.find(
+    (item) => item.kind === MEWQ_MOTION_WORKFLOW_KIND && item.contextId === MEWQ_MOTION_WORKFLOW_ID,
+  );
+  if (
+    !record ||
+    !("payload" in record) ||
+    typeof record.payload !== "object" ||
+    record.payload === null
+  )
+    return text;
+  const payload = record.payload as Record<string, unknown>;
+  if (
+    !isMotionTemplateDraft(payload) ||
+    (payload.mode !== "create-video" && payload.template === undefined && !payload.personalTemplate)
+  )
+    return text;
+  const music = records.find(
+    (entry) =>
+      entry.kind === "file" &&
+      "attachmentId" in entry &&
+      payload.musicAttachmentId &&
+      entry.contextId === toKindScopedComposerContextId("file", payload.musicAttachmentId),
+  );
+  const instructions = buildMewqMotionWorkflowInstructions(
+    payload,
+    music && "name" in music && payload.musicAttachmentId
+      ? [{ id: payload.musicAttachmentId, name: music.name }]
+      : [],
+  );
+  return `${text}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${formatEnvelopeEntry(MEWQ_MOTION_WORKFLOW_KIND, MEWQ_MOTION_WORKFLOW_ID, { ...record, payload: instructions })}\n</${CONTEXT_ENVELOPE_TAG}>`;
+}
+
+export function buildMewqMotionWorkflowInstructions(
+  options: MewqMotionDraftOptions,
+  attachments: ReadonlyArray<{ readonly id: string; readonly name: string }> = [],
+): string {
+  const instructions = [
+    "For a request to create code animation, use the user's chosen tools and run a real MP4 render inside the project. Determine the scene boundaries from the story and actual footage instead of imposing a scene count.",
+    "Before publishing or replacing media, call mewq_motion_project, then pass its workflow.revisionId as expectedRevisionId when available. After rendering the complete video, call mewq_motion_publish with the project-relative MP4 path and ordered scene IDs, titles, and contiguous time ranges covering the full video. Look up the tool first if it is deferred. Report completion after publication succeeds.",
+  ];
+  const brief = getMotionTemplateBrief(options, attachments);
+  if (options.personalTemplate) {
+    const { ref, name, values } = options.personalTemplate;
+    const chosenValues = Object.fromEntries(
+      Object.entries(values ?? {}).filter(([, value]) => value.trim() !== ""),
+    );
+    instructions.push(
+      `The user selected the personal template ${JSON.stringify(name)}. Call mewq_motion_prepare_personal_template with template ${JSON.stringify(ref)} and use these supplied editable values as data: ${JSON.stringify(chosenValues)}. Fill any other fields from the user's brief or keep the template examples if no further brief is given.`,
+      "The tool returns a verified MP4 in videoPath, its publish-ready storyboard, and an editable project. Read SKILL.md and INSTRUCTIONS.md and inspect the MP4. If it matches the brief, call mewq_motion_publish with that videoPath and pass the returned storyboard as scenes. A blank video version can publish without expectedRevisionId if mewq_motion_project reports no storyboard. Use the template's editable project when the user requests further animation changes, then render and publish its updated timing.",
+    );
+  } else if (brief.status === "ready") {
+    const { music: musicChoice, ...details } = brief.details;
+    const templatePrompt = options.templatePrompt?.trim() || brief.template.recipe;
+    instructions.push(
+      `Selected template: ${brief.template.name}. ${templatePrompt}`,
+      `Use these template parameters as user-provided data: ${JSON.stringify(details)}. Match the requested aspect ratio and total duration as closely as the output frame rate permits.`,
+    );
+    const companionRatio = details.dualRatio
+      ? details.aspectRatio === "16:9"
+        ? "9:16"
+        : "16:9"
+      : undefined;
+    const dualRatioNote = companionRatio
+      ? ` Dual-ratio delivery is enabled: set companionRatio="${companionRatio}" on MotionEpisodeSpec so both ${details.aspectRatio} and ${companionRatio} masters compile, pass Style QA, and render from one episode spec.`
+      : "";
+    const coverRatioNote = options.delivery?.cover
+      ? ` Set coverRatio="${options.delivery.coverRatio ?? details.aspectRatio}" (or call mewq_motion_render_cover) so the cover uses the exact same Style Kit tokens and fonts.`
+      : "";
+    if (brief.template.production && musicChoice.mode === "attachment") {
+      instructions.push(
+        `Prefer the deterministic L1/L2 Style Kit closed loop for consistent visual output: (1) call mewq_motion_inspect_style_kit with kitId="${brief.template.styleKitId}" to read locked safe zones, palettes, archetypes, L2 customSlot policy, L4 masterGrade, text limits, and imagePromptContract; (2) call mewq_motion_analyze_beats with the exact attachmentId shown for ${JSON.stringify(musicChoice.name)} to get frame-aligned hits/soft cues, durationSeconds, and audioHash; (3) author a structured MotionEpisodeSpec JSON using verified historical facts, real period-accurate plates with focalBox coordinates, and contiguous beat-aligned scenes;${dualRatioNote}${coverRatioNote} (4) call mewq_motion_render_episode with episode, attachmentId, and expectedAudioHash to compile deterministically, apply the kit's L4 master grade, run 4-layer Style QA (schema, Playwright DOM layout, visual fingerprint + qa-contact-sheet.jpg, and FFmpeg/beat technical QA), and mux the lossless original soundtrack; (5) if qaReport.passed is false, fix every blocking issue using its sceneId, selector, and fixHint (or re-check with mewq_motion_qa_verify) until qaReport.passed is true, then call mewq_motion_publish with the returned videoPath and storyboard.scenes.`,
+        `Compatibility fallback: only if custom freeform HTML/CSS/JS outside the kit archetypes and L2 customSlot is explicitly requested, call mewq_motion_prepare_engraving with the exact attachmentId shown for ${JSON.stringify(musicChoice.name)}, the subject as title, and the selected aspect ratio (passing customized skill if present), edit index.html, engraving.css, engraving.js, storyboard.json, and beats.json, then render with mewq_motion_render_engraving.`,
+        `Apply the following bound Skill. Author scene-specific art and data from verified sources. Preserve the supplied soundtrack with no added sound, gain, fades, or looping. Use measured cue times and actual scene boundaries, and publish only after QA passes. Include links to the take's beats.json, storyboard.json, and preview frame (or qa-contact-sheet.jpg) in your response.`,
+        options.templateSkill?.trim() || brief.template.production.skill,
+      );
+    } else
+      instructions.push(
+        `Prefer the deterministic L1/L2 Style Kit closed loop for consistent visual output: (1) call mewq_motion_inspect_style_kit with kitId="${brief.template.styleKitId}" to read locked safe zones, palettes, archetypes, L2 customSlot policy, L4 masterGrade, and visual baseline metrics; (2) author a structured MotionEpisodeSpec JSON covering the story beats (${brief.template.beats.join(" → ")}) with contiguous scene ranges matching the target duration;${dualRatioNote}${coverRatioNote} (3) call mewq_motion_render_episode (passing the audio attachmentId or synthesized audioPath when present) to compile deterministically, apply L4 master grading, and pass 4-layer Style QA, then publish with mewq_motion_publish.`,
+        `The executable MewQ HyperFrames storyboard starter is ${JSON.stringify(motionTemplateStoryboard(brief))}. ${templatePrompt !== brief.template.recipe ? "Adapt the scene count and timing to the edited template and the user's brief. Choose the Style Kit episode spec or a custom composition based on the edited visual instructions." : "Use the starter beat structure as a guide for scene count and timing."} Compatibility single-scene fallback (mewq_motion_create / mewq_motion_render / mewq_motion_export) also renders with this Style Kit's locked tokens when needed.`,
+        musicChoice.mode === "attachment"
+          ? details.durationMode === "music"
+            ? `Use the full attached track ${JSON.stringify(musicChoice.name)} at its original speed without looping. Fit the total video length to the music to the nearest output frame, and keep speech intelligible.`
+            : `Use the attached file ${JSON.stringify(musicChoice.name)} as background music. Trim or loop it to the requested duration and keep speech intelligible.`
+          : "The user left background music on automatic. Generate an original instrumental bed with available tools, or synthesize one locally as a WAV using code when a music generator is unavailable. Mix it into the rendered MP4 under any narration at a balanced level.",
+      );
+  } else if (options.template === "harbor-letters" && !options.fields && !options.templatePrompt) {
+    instructions.push(
+      "The user selected the built-in Harbor Letters template. Use it as an adaptable visual starter, with the user's own topic, scene timing, and materials.",
+    );
+  } else if (brief.status === "invalid") {
+    instructions.push(
+      "The selected template brief has missing or invalid fields. Ask the user to confirm the missing information before generating the video.",
+    );
+  }
+  if (options.workflow === "storyboard") {
+    instructions.push(
+      "The user selected the Storyboard drafting workflow. If a script is needed and none is referenced, ask for it. Show the storyboard for review before rendering.",
+    );
+  }
+  if (options.template || options.personalTemplate) {
+    const style = options.template ? motionTemplateDeliveryStyles[options.template] : undefined;
+    const delivery = motionDeliveryAgentInstructions(options.delivery, style?.cover, style?.copy);
+    if (delivery) instructions.push(delivery);
+  }
+  return instructions.join("\n");
+}
+
+const motionTemplateDeliveryStyles = {
+  "historical-engraving-beat": {
+    cover:
+      "Use glowing engraved lines against deep charcoal, one commanding hero silhouette, and only a concise hero title and subtitle in clean dark negative space. Strip all chapter badges, UI icons, and cut-off subtitles.",
+    copy: "Lead with the hero's oppressive dominance over rivals, a true turning point, and verified contrast numbers when sources support them. Keep titles punchy, brisk, and spoken-natural while staying strictly source-backed.",
+  },
+  "hero-profile": {
+    cover:
+      "Use a documentary portrait and restrained archival typography, with a small date or location line.",
+    copy: "Name the person, summarize the turning point and close with the legacy. Keep the voice documentary.",
+  },
+  "historical-timeline": {
+    cover: "Use a timeline marker or a clear date in the frame with cartographic accents.",
+    copy: "Name the event and its consequence, then summarize the chronological progression.",
+  },
+  "science-explainer": {
+    cover: "Use one diagram or everyday object, plain typography and high legibility.",
+    copy: "Open with the question and promise one accurate explanation and a practical example.",
+  },
+  "harbor-letters": {
+    cover: "Use a warm postcard composition, a location line and spacious type.",
+    copy: "Use a reflective travel-journal voice led by a specific place and sensory detail.",
+  },
+} satisfies Record<string, { cover: string; copy: string }>;
+
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  if (occurrences.length === 0)
+    return appendMewqMotionWorkflow(expandAssistantCitationsForProvider(input.text), input.records);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
@@ -423,8 +586,11 @@ export function projectComposerContextForProvider(input: {
     );
     entries.push(entry);
   }
-  if (entries.length === 0) return body;
-  return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+  const projected =
+    entries.length === 0
+      ? body
+      : `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+  return appendMewqMotionWorkflow(projected, input.records);
 }
 
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;

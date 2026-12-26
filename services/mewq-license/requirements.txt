@@ -1,0 +1,2 @@
+cryptography>=42,<51
+gunicorn>=23,<30; sys_platform != 'win32'

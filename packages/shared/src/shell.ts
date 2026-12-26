@@ -917,10 +917,90 @@ export const resolveCommandPath = Effect.fn("shell.resolveCommandPath")(function
   command: string,
   options: CommandAvailabilityOptions = {},
 ) {
-  return yield* resolveCommandPathForPlatform(command, {
-    env: options.env ?? (yield* HostProcess.Environment),
-    platform: yield* HostProcess.Platform,
-  });
+  const env = options.env ?? (yield* HostProcess.Environment);
+  const platform = yield* HostProcess.Platform;
+  const resolved = yield* resolveCommandPathForPlatform(command, { env, platform });
+  return (
+    resolved ??
+    (platform === "win32" && command === "codex"
+      ? yield* resolveWindowsProviderInstall("codex", env)
+      : null)
+  );
+});
+
+export const resolveWindowsProviderInstall = Effect.fn("shell.resolveWindowsProviderInstall")(
+  (provider: "codex" | "antigravity", env: NodeJS.ProcessEnv) =>
+    Effect.promise(async () => {
+      const localAppData = (
+        env.LOCALAPPDATA ??
+        Object.entries(env).find(([key]) => key.toUpperCase() === "LOCALAPPDATA")?.[1]
+      )?.trim();
+      // These are local, user-installed runtimes. Never discover them through a relative or UNC base.
+      if (!localAppData || !/^[a-z]:[\\/]/iu.test(localAppData)) return null;
+      const fs = NodeFS.promises;
+      const path = NodePath.win32;
+      const installSegments = provider === "codex" ? ["OpenAI", "Codex"] : ["agy"];
+      const installRoot = path.join(localAppData, ...installSegments);
+      const [realBin, realLocalAppData] = await Promise.all([
+        fs.realpath(path.join(installRoot, "bin")).catch(() => null),
+        fs.realpath(localAppData).catch(() => null),
+      ]);
+      // The Windows agy install can be relocated through a junction at its installer root.
+      const realInstallRoot =
+        provider === "antigravity"
+          ? await fs.realpath(installRoot).catch(() => null)
+          : realLocalAppData && path.join(realLocalAppData, ...installSegments);
+      if (
+        !realBin ||
+        !realLocalAppData ||
+        !/^[a-z]:[\\/]/iu.test(realLocalAppData) ||
+        !realInstallRoot ||
+        !/^[a-z]:[\\/]/iu.test(realInstallRoot) ||
+        realBin.toLowerCase() !== path.join(realInstallRoot, "bin").toLowerCase()
+      )
+        return null;
+
+      const statExecutable = async (filePath: string) => {
+        const info = await fs.lstat(filePath).catch(() => null);
+        return info?.isFile() && info.size > 0 ? info : null;
+      };
+      if (provider === "antigravity") {
+        const executable = path.join(realBin, "agy.exe");
+        return (await statExecutable(executable)) ? executable : null;
+      }
+
+      const entries = await fs.readdir(realBin, { withFileTypes: true }).catch(() => []);
+      let selected: { path: string; modified: number } | null = null;
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !/^[a-f\d]{16}$/iu.test(entry.name)) continue;
+        const directory = path.join(realBin, entry.name);
+        const executable = path.join(directory, "codex.exe");
+        const info = await statExecutable(executable);
+        if (!info || !(await statExecutable(path.join(directory, "codex-code-mode-host.exe"))))
+          continue;
+        if (
+          selected === null ||
+          info.mtimeMs > selected.modified ||
+          (info.mtimeMs === selected.modified && executable < selected.path)
+        )
+          selected = { path: executable, modified: info.mtimeMs };
+      }
+      return selected?.path ?? null;
+    }),
+);
+
+export const resolveWindowsCodexRuntime = Effect.fn("shell.resolveWindowsCodexRuntime")(function* (
+  command: string,
+  env: NodeJS.ProcessEnv,
+) {
+  if ((yield* HostProcess.Platform) !== "win32") return undefined;
+  const onPath = yield* resolveCommandPathForPlatform(command, { env, platform: "win32" });
+  if (onPath !== null) {
+    return { path: onPath, source: command === "codex" ? "path" : "override" } as const;
+  }
+  if (command !== "codex") return undefined;
+  const installed = yield* resolveWindowsProviderInstall("codex", env);
+  return installed === null ? undefined : { path: installed, source: "local-install" as const };
 });
 
 // Matches for a bare command in PATH order, up to the first one `until` accepts; not cached.
@@ -1205,7 +1285,10 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);
     }
   }
-  const resolvedCommand = resolvedExecutable ?? command;
+  const resolvedCommand =
+    resolvedExecutable ??
+    (command === "codex" ? yield* resolveWindowsProviderInstall("codex", env) : null) ??
+    command;
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
   if (extension !== ".cmd" && extension !== ".bat") {
     return { command: resolvedCommand, args: [...args], shell: false };

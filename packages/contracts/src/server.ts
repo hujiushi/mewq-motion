@@ -264,6 +264,13 @@ export const ServerProvider = Schema.Struct({
       shadowHomePath: Schema.NullOr(TrimmedNonEmptyString),
     }),
   ),
+  runtimeExecutable: Schema.optionalKey(
+    Schema.Struct({
+      path: TrimmedNonEmptyString,
+      source: Schema.Literals(["override", "managed", "path", "local-install"]),
+      recoveredFromManaged: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   enabled: Schema.Boolean,
   installed: Schema.Boolean,
   version: Schema.NullOr(TrimmedNonEmptyString),
@@ -710,6 +717,7 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 export const ServerConfig = Schema.Struct({
+  motionProtocol: Schema.optionalKey(Schema.Number),
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,

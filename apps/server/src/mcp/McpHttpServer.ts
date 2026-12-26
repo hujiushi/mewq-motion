@@ -64,6 +64,21 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
+import * as MotionHandlers from "./toolkits/motion/handlers.ts";
+import {
+  MotionToolkit,
+  MotionAnalysisTool,
+  MotionAnalysisToolkit,
+} from "./toolkits/motion/tools.ts";
+import * as MotionPersonalTemplateHandlers from "./toolkits/motion/personalTemplateHandlers.ts";
+import {
+  MotionPersonalTemplateInspectTool,
+  MotionPersonalTemplateSourceTool,
+  MotionPersonalTemplateSourceToolkit,
+  MotionPersonalTemplateToolkit,
+} from "./toolkits/motion/personalTemplateTools.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as MotionService from "../motion/MotionService.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
@@ -830,11 +845,11 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
-    readonly mimeType: "image/png";
+  readonly screenshot?: {
+    readonly mimeType: "image/png" | "image/jpeg";
     readonly data: string;
-    readonly width: number;
-    readonly height: number;
+    readonly width?: number;
+    readonly height?: number;
   };
   readonly [key: string]: unknown;
 }
@@ -937,11 +952,13 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
               const metadata = {
                 ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
+                ...(screenshot && {
+                  screenshot: {
+                    mimeType: screenshot.mimeType,
+                    ...(screenshot.width !== undefined && { width: screenshot.width }),
+                    ...(screenshot.height !== undefined && { height: screenshot.height }),
+                  },
+                }),
               };
               return Effect.succeed(
                 new McpSchema.CallToolResult({
@@ -949,11 +966,15 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
                   structuredContent: metadata,
                   content: [
                     { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
+                    ...(screenshot
+                      ? [
+                          {
+                            type: "image" as const,
+                            data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+                            mimeType: screenshot.mimeType,
+                          },
+                        ]
+                      : []),
                   ],
                 }),
               );
@@ -1017,6 +1038,76 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
       isOrchestratorMcpFailure(error) || AiError.isAiError(error)
         ? error.message
         : "HTML preview failed.",
+  );
+});
+
+const registerMotionAnalysis = Effect.fn("McpHttpServer.registerMotionAnalysis")(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  const motion = yield* MotionService.MotionService;
+  const built = yield* decodeAsAdvertised(MotionAnalysisToolkit);
+  yield* registerImageTool(
+    MotionAnalysisTool,
+    (payload) =>
+      built
+        .handle("mewq_motion_analyze_edit", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(ProjectService.ProjectService, projects),
+        Effect.provideService(MotionService.MotionService, motion),
+      ),
+    "edit analysis",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The saved edit could not be analyzed.",
+  );
+});
+
+const registerMotionPersonalTemplateSource = Effect.fn(
+  "McpHttpServer.registerMotionPersonalTemplateSource",
+)(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  const config = yield* ServerConfig.ServerConfig;
+  const built = yield* decodeAsAdvertised(MotionPersonalTemplateSourceToolkit);
+  yield* registerImageTool(
+    MotionPersonalTemplateSourceTool,
+    (payload) =>
+      built
+        .handle("mewq_motion_inspect_template_source", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(ProjectService.ProjectService, projects),
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      ),
+    "template source",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The reference video could not be inspected.",
+  );
+  yield* registerImageTool(
+    MotionPersonalTemplateInspectTool,
+    (payload) =>
+      built
+        .handle("mewq_motion_inspect_personal_template", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(ProjectService.ProjectService, projects),
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      ),
+    "template source",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The reference video could not be inspected.",
   );
 });
 
@@ -1428,6 +1519,18 @@ const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsHandlers.layer,
 );
 
+const layerMotionToolkit = Layer.mergeAll(
+  toolkitRegistration(MotionToolkit, MotionHandlers.layer),
+  imageToolRegistration(registerMotionAnalysis(), MotionHandlers.analysisLayer),
+).pipe(Layer.provide(MotionService.layer));
+const layerMotionPersonalTemplateToolkit = Layer.mergeAll(
+  toolkitRegistration(MotionPersonalTemplateToolkit, MotionPersonalTemplateHandlers.layer),
+  imageToolRegistration(
+    registerMotionPersonalTemplateSource(),
+    MotionPersonalTemplateHandlers.sourceLayer,
+  ),
+);
+
 const layerEnvironmentToolkit = toolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
@@ -1518,6 +1621,8 @@ export const layerTools = Layer.mergeAll(
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerPreviewControlsRegistration,
+  layerMotionToolkit,
+  layerMotionPersonalTemplateToolkit,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,

@@ -4,6 +4,16 @@
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
+
+:root.dark {
+  --mewq-accent: #d0ee82;
+  --mewq-accent-foreground: #202b10;
+  --mewq-studio: #121416;
+  --mewq-inspector: #1b1e21;
+  --mewq-video: #27705d;
+  --mewq-audio: #7253a5;
+  --mewq-divider: #383d41;
+}
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
 
@@ -89,13 +99,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 :root {
+  --mewq-accent: #486517;
+  --mewq-accent-foreground: #fff;
+  --mewq-studio: var(--background);
+  --mewq-inspector: var(--card);
+  --mewq-video: #246650;
+  --mewq-audio: #6343a0;
+  --mewq-divider: #d2dad5;
   --app-scrollbar-width: 6px;
   --appearance-contrast-base: 100%;
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
   --appearance-contrast-target: black;
-  --app-scrollbar-thumb: rgb(217 217 217);
-  --app-scrollbar-thumb-hover: rgb(191 191 191);
+  --app-scrollbar-thumb: rgb(204 210 199);
+  --app-scrollbar-thumb-hover: rgb(165 175 157);
   /*
    * Compact UI geometry. Keep these values semantic so sidebar, palette,
    * tooltip, and toolbar controls cannot quietly drift apart.
@@ -153,6 +170,76 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@layer components {
+  .mewq-workbench-post {
+    --border: var(--mewq-divider);
+    background: linear-gradient(
+      150deg,
+      color-mix(in srgb, var(--mewq-studio), var(--mewq-inspector) 45%),
+      var(--mewq-studio) 70%
+    );
+  }
+
+  .dark [data-motion-export-dialog] {
+    --background: var(--mewq-inspector);
+    --popover: var(--mewq-inspector);
+    --border: var(--mewq-divider);
+    --ring: var(--mewq-accent);
+    --glass-opacity: 96%;
+  }
+
+  .mewq-inspector-scroll,
+  .mewq-library-scroll {
+    min-width: 0;
+    min-height: 0;
+    max-height: min(62dvh, 34rem);
+    overflow: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  @container (min-width: 42rem) {
+    .mewq-post-deck {
+      flex: 1;
+      min-height: 29rem;
+      grid-template-rows: minmax(14rem, 1fr) auto;
+    }
+
+    .mewq-post-deck[data-motion-scopes-open] {
+      grid-template-rows: minmax(21.5rem, 1fr) auto;
+    }
+
+    .mewq-post-deck .mewq-inspector-scroll,
+    .mewq-post-deck .mewq-library-scroll {
+      max-height: none;
+    }
+
+    .mewq-post-deck .mewq-preview-stage {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .mewq-post-deck .mewq-preview-surface {
+      height: auto;
+      min-height: 0;
+      flex: 1;
+    }
+
+    @media (max-height: 640px) {
+      .mewq-post-deck {
+        --mewq-timeline-height-limit: min(68dvh, calc(100dvh - 320px));
+        min-height: 0;
+        grid-template-rows: minmax(11rem, 1fr) auto;
+      }
+
+      .mewq-post-deck[data-motion-scopes-open] {
+        grid-template-rows: minmax(15rem, 1fr) auto;
+      }
+    }
+  }
+}
+
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
@@ -177,6 +264,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @theme inline {
+  --color-mewq-accent: var(--mewq-accent);
+  --color-mewq-accent-foreground: var(--mewq-accent-foreground);
+  --color-mewq-studio: var(--mewq-studio);
+  --color-mewq-inspector: var(--mewq-inspector);
+  --color-mewq-monitor: #11161b;
+  --color-mewq-video: var(--mewq-video);
+  --color-mewq-audio: var(--mewq-audio);
   /* Two steps below Tailwind's text-xs (12px) for dense UI: metadata rows,
      badges, counters, keyboard hints and diagnostics tables. 2xs is 11px,
      3xs is 10px. Provider icon overlays use 4xs (8px) and 5xs (7px) to fit
@@ -1160,8 +1254,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --card-foreground: var(--color-zinc-900);
   --popover: var(--color-white);
   --popover-foreground: var(--color-zinc-900);
-  --primary: oklch(0.488 0.217 264);
-  --primary-foreground: var(--color-white);
+  --primary: var(--mewq-accent);
+  --primary-foreground: var(--mewq-accent-foreground);
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);
@@ -1205,9 +1299,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-foreground: var(--foreground);
   --sidebar-muted-foreground: var(--muted-foreground);
   --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
+  --sidebar-row-hover: color-mix(in srgb, var(--primary) 5%, var(--sidebar));
+  --sidebar-row-active: color-mix(in srgb, var(--primary) 15%, var(--sidebar));
+  --sidebar-row-selected: color-mix(in srgb, var(--primary) 11%, var(--sidebar));
   --sidebar-border: var(--border);
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
@@ -1229,7 +1323,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --card-foreground: var(--color-neutral-100);
     --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
     --popover-foreground: var(--color-neutral-100);
-    --primary: oklch(0.571 0.21 264);
     --secondary: --alpha(var(--color-white) / 3%);
     --secondary-foreground: var(--color-neutral-100);
     --muted: --alpha(var(--color-white) / 3%);
@@ -1249,21 +1342,19 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
-    --update-foreground: var(--color-blue-400);
+    --update-foreground: var(--primary);
     --sidebar: var(--card);
     --sidebar-control-surface: var(--muted);
     --sidebar-row-hover: var(--accent);
     --sidebar-row-active: var(--accent);
-    --sidebar-row-selected: var(--muted);
+    --sidebar-row-selected: color-mix(in srgb, var(--primary) 13%, var(--sidebar));
     --sidebar-stage-fade: var(--card);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }
 }
 
-/* Keep both sidebar implementations (default and legacy) on the same quiet
-   zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
-   surfaces. */
+/* The legacy and current sidebars share the same selection hierarchy. */
 [data-app-sidebar] {
   --background: var(--color-zinc-25);
   --foreground: var(--color-zinc-900);
@@ -1279,9 +1370,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-foreground: var(--color-zinc-900);
   --sidebar-muted-foreground: var(--color-zinc-500);
   --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
+  --sidebar-row-hover: color-mix(in srgb, var(--primary) 5%, var(--sidebar));
+  --sidebar-row-active: color-mix(in srgb, var(--primary) 15%, var(--sidebar));
+  --sidebar-row-selected: color-mix(in srgb, var(--primary) 11%, var(--sidebar));
   --sidebar-border: var(--color-zinc-200);
   --sidebar-stage-fade: var(--sidebar);
 
@@ -1302,7 +1393,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-control-surface: var(--muted);
     --sidebar-row-hover: color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
     --sidebar-row-active: color-mix(in srgb, var(--contrast-foreground) 11%, transparent);
-    --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
+    --sidebar-row-selected: color-mix(in srgb, var(--primary) 13%, var(--sidebar));
     --sidebar-border: var(--border);
     --sidebar-stage-fade: var(--card);
     /* Row metadata sits a step below read titles (75% white). */

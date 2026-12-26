@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import { resolveCommandPath, resolveWindowsProviderInstall } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -93,9 +93,10 @@ const isAcpProcessExitedError = Schema.is(EffectAcpErrors.AcpProcessExitedError)
 
 export interface AntigravityExecutable {
   readonly executablePath: string;
-  readonly source: "override" | "managed" | "path";
+  readonly source: "override" | "managed" | "path" | "local-install";
   readonly version: string | null;
   readonly managedVersionDirectory: string | null;
+  readonly recoveredFromManaged?: boolean;
 }
 
 interface AntigravityInstallationService {
@@ -591,7 +592,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const resolved = yield* fs.realPath(candidate).pipe(Effect.option);
       if (Option.isNone(resolved)) return null;
       const executablePath = resolved.value;
-      if (yield* isManagedVersionCandidate(executablePath)) return null;
+      if (yield* isManagedVersionCandidate(executablePath)) {
+        if (source === "override") return null;
+        continue;
+      }
       if (isAntigravityCli(candidate, executablePath)) {
         return {
           executablePath: candidate,
@@ -634,6 +638,21 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return candidates;
   });
 
+  const fromWindowsInstall = Effect.fn("AntigravityInstallation.fromWindowsInstall")(function* (
+    processEnvironment = environment,
+  ) {
+    if (platform !== "win32") return null;
+    const executablePath = yield* resolveWindowsProviderInstall("antigravity", processEnvironment);
+    if (executablePath === null || (yield* isInsideDirectory(executablePath, managedDirectory)))
+      return null;
+    return {
+      executablePath,
+      source: "local-install",
+      version: null,
+      managedVersionDirectory: null,
+    } satisfies AntigravityExecutable;
+  });
+
   const resolveUnlocked = Effect.fn("AntigravityInstallation.resolveUnlocked")(function* (
     binaryPath?: string,
     processEnvironment?: NodeJS.ProcessEnv,
@@ -664,6 +683,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const selected = yield* fromExternal(candidate, "path");
       if (selected) return selected;
     }
+    const local = yield* fromWindowsInstall(processEnvironment);
+    if (local !== null) return local;
     return yield* installationError(
       "resolve",
       supported
@@ -689,12 +710,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       return yield* withManagedLock("resolve", lookup).pipe(
         Effect.catch((cause) =>
           Effect.gen(function* () {
-            if (!override && !(yield* fs.exists(activePath))) {
-              const external = yield* findVerifiedExternal(
+            if (override) return yield* cause;
+            const hasActiveRelease = yield* fs.exists(activePath);
+            if (hasActiveRelease && (platform !== "win32" || isLockContentionError(cause)))
+              return yield* cause;
+            const external =
+              (yield* findVerifiedExternal(
                 yield* commandCandidates("agy", processEnvironment),
                 "path",
-              );
-              if (external !== null) return external;
+              )) ?? (yield* fromWindowsInstall(processEnvironment));
+            if (external !== null) {
+              return hasActiveRelease ? { ...external, recoveredFromManaged: true } : external;
             }
             return yield* cause;
           }),

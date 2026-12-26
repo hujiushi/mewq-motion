@@ -20,6 +20,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
+import {
+  WINDOWS_MOTION_RUNTIME_DIRECTORY,
+  WINDOWS_MOTION_RUNTIME_FILES,
+} from "../apps/server/src/motion/MotionToolchain.ts";
 
 import {
   buildDesktopBundles,
@@ -57,6 +61,7 @@ import {
   verifyPackagedBundleIsSelfContained,
   WindowsPrimaryNativeProbeError,
   WindowsDesktopBuildPrerequisitesMissingError,
+  WindowsMotionRuntimeIncompleteError,
   WindowsPackagedPayloadValidationError,
   stageCursorSdkPlatformPackages,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
@@ -1388,6 +1393,62 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "validates bundled Windows Motion runtime files and excludes them from the core payload file-count budget",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+
+          const missingError = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            expectMotionRuntime: true,
+          }).pipe(Effect.flip);
+          assert.instanceOf(missingError, WindowsPackagedPayloadValidationError);
+          assert.equal(missingError.reason, "motion-runtime-missing");
+          assert.include(
+            missingError.missingFiles ?? [],
+            `${WINDOWS_MOTION_RUNTIME_DIRECTORY}/${WINDOWS_MOTION_RUNTIME_FILES.ffmpeg}`,
+          );
+
+          const runtimeDir = path.join(
+            fixture.packagedAppDir,
+            "resources",
+            WINDOWS_MOTION_RUNTIME_DIRECTORY,
+          );
+          for (const file of [
+            ...Object.values(WINDOWS_MOTION_RUNTIME_FILES),
+            "licenses/NOTICE.txt",
+            "fonts/display-noto-serif-sc.ttf",
+          ]) {
+            const target = path.join(runtimeDir, file);
+            yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+            yield* fs.writeFileString(target, "fixture");
+          }
+          for (let index = 0; index < 25; index += 1) {
+            const extra = path.join(runtimeDir, "hyperframes/node_modules", `dep-${index}.js`);
+            yield* fs.makeDirectory(path.dirname(extra), { recursive: true });
+            yield* fs.writeFileString(extra, "export {};\n");
+          }
+
+          const result = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            expectMotionRuntime: true,
+            fileLimit: 20,
+          });
+          assert.isAtMost(result.fileCount, 20);
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1738,6 +1799,55 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.equal(error.message, "Failed to resolve macOS passkey signing configuration.");
     assert.notInclude(error.message, secret);
   });
+
+  it.effect("stages a complete pinned Windows Motion runtime when configured", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mewq-windows-runtime-" });
+      const build = createBuildConfig(
+        "win",
+        "nsis",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      ).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { MEWQ_MOTION_RUNTIME_DIR: root } })),
+        ),
+      );
+      const incomplete = yield* Effect.flip(build);
+      assert.instanceOf(incomplete, WindowsMotionRuntimeIncompleteError);
+      for (const name of [...Object.values(WINDOWS_MOTION_RUNTIME_FILES), "licenses/NOTICE.txt"]) {
+        const file = path.join(root, name);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "fixture");
+      }
+      yield* fs.writeFileString(
+        path.join(root, "hyperframes/node_modules/hyperframes/package.json"),
+        '{"name":"hyperframes","version":"0.9.97"}',
+      );
+      const config = yield* build;
+      assert.deepStrictEqual(config.electronFuses, {
+        onlyLoadAppFromAsar: true,
+        enableNodeCliInspectArguments: false,
+        enableEmbeddedAsarIntegrityValidation: true,
+      });
+      const resources = config.extraResources as Array<{
+        from: string;
+        to: string;
+        filter: string[];
+      }>;
+      const motion = resources.find((resource) => resource.to === "mewq-motion-runtime");
+      assert.isDefined(motion);
+      assert.equal(motion.from, root);
+      assert.include(motion.filter, "font/**/*");
+      assert.include(motion.filter, "fonts/**/*");
+      assert.include(motion.filter, "licenses/**/*");
+    }),
+  );
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {

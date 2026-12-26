@@ -31,10 +31,11 @@ import {
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
-  BRAND_ASSET_PATHS,
-  resolveWebAssetBrandForChannel,
-  type WebAssetBrand,
-} from "./lib/brand-assets.ts";
+  MOTION_HYPERFRAMES_VERSION,
+  WINDOWS_MOTION_RUNTIME_DIRECTORY,
+  WINDOWS_MOTION_RUNTIME_FILES,
+} from "../apps/server/src/motion/MotionToolchain.ts";
+import { resolveWebAssetBrandForChannel, type WebAssetBrand } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
   findInlinedExternalPackages,
@@ -462,6 +463,88 @@ export class WindowsDesktopBuildPrerequisitesMissingError extends Schema.TaggedE
   }
 }
 
+export class WindowsMotionRuntimeIncompleteError extends Schema.TaggedError<WindowsMotionRuntimeIncompleteError>()(
+  "WindowsMotionRuntimeIncompleteError",
+  { missingFiles: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return this.missingFiles.length === 0
+      ? "MEWQ_MOTION_RUNTIME_DIR must be an absolute directory."
+      : `The Windows Motion runtime is incomplete. Missing: ${this.missingFiles.join(", ")}.`;
+  }
+}
+
+export class InvalidWindowsUpdateFeedError extends Schema.TaggedError<InvalidWindowsUpdateFeedError>()(
+  "InvalidWindowsUpdateFeedError",
+  {},
+) {
+  override get message(): string {
+    return "MEWQ_DESKTOP_UPDATE_FEED must be an HTTPS feed without embedded credentials.";
+  }
+}
+
+const optionalWindowsMotionResources = Effect.fn("desktopArtifact.optionalWindowsMotionResources")(
+  function* () {
+    const configured = yield* Config.String("MEWQ_MOTION_RUNTIME_DIR").pipe(Config.option);
+    const directory = Option.getOrUndefined(configured)?.trim();
+    if (!directory) return [];
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    if (!path.isAbsolute(directory))
+      return yield* new WindowsMotionRuntimeIncompleteError({ missingFiles: [] });
+    const files = [...Object.values(WINDOWS_MOTION_RUNTIME_FILES), "licenses/NOTICE.txt"];
+    const checked = yield* Effect.forEach(files, (file) =>
+      fs.stat(path.join(directory, file)).pipe(
+        Effect.map((info) => (info.type === "File" && Number(info.size) > 0 ? null : file)),
+        Effect.orElseSucceed(() => file),
+      ),
+    );
+    const missingFiles = checked.filter((file) => file !== null);
+    if (missingFiles.length > 0)
+      return yield* new WindowsMotionRuntimeIncompleteError({ missingFiles });
+    const packageManifest = path.join(
+      path.dirname(path.join(directory, WINDOWS_MOTION_RUNTIME_FILES.hyperframes)),
+      "..",
+      "package.json",
+    );
+    const correctHyperframesVersion = yield* fs.readFileString(packageManifest).pipe(
+      Effect.flatMap(
+        Schema.decodeUnknownEffect(
+          Schema.fromJsonString(
+            Schema.Struct({
+              name: Schema.Literal("hyperframes"),
+              version: Schema.Literal(MOTION_HYPERFRAMES_VERSION),
+            }),
+          ),
+        ),
+      ),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!correctHyperframesVersion)
+      return yield* new WindowsMotionRuntimeIncompleteError({
+        missingFiles: [`HyperFrames ${MOTION_HYPERFRAMES_VERSION} package manifest`],
+      });
+    return [
+      {
+        from: directory,
+        to: WINDOWS_MOTION_RUNTIME_DIRECTORY,
+        filter: [
+          "ffmpeg/**/*",
+          "hyperframes/node_modules/**/*",
+          "chromium/**/*",
+          "font/**/*",
+          "fonts/**/*",
+          "licenses/**/*",
+          "!**/.env*",
+          "!**/.npmrc",
+          "!**/.git/**",
+        ],
+      },
+    ];
+  },
+);
+
 export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<ResourceMonitorBuildOutputMissingError>()(
   "ResourceMonitorBuildOutputMissingError",
   {
@@ -750,6 +833,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "motion-runtime-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -775,6 +859,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "motion-runtime-missing") {
+      return `Windows packaged payload is missing bundled ${WINDOWS_MOTION_RUNTIME_DIRECTORY} files.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -2766,19 +2853,11 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
-  if (resolveDesktopUpdateChannel(version) === "nightly") {
-    return {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    };
-  }
-
+export function resolveDesktopBuildIconAssets(): DesktopBuildIconAssets {
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+    macIconPng: "apps/web/public/mewq-motion.png",
+    linuxIconPng: "apps/web/public/mewq-motion.png",
+    windowsIconIco: "assets/mewq/icon.ico",
   };
 }
 
@@ -2821,9 +2900,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: platform === "win" ? "com.mewq.motion" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName:
+      platform === "win"
+        ? "MewQ-Motion-${version}-${arch}.${ext}"
+        : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2836,6 +2918,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     directories: {
       buildResources: "apps/desktop/resources",
     },
+    // The backend and CLI require RunAsNode. The builder embeds ASAR hashes on Windows and macOS.
+    electronFuses: {
+      onlyLoadAppFromAsar: true,
+      enableNodeCliInspectArguments: false,
+      ...(platform === "linux" ? {} : { enableEmbeddedAsarIntegrityValidation: true }),
+    },
     // Disable smart unpack so native packages' JS/metadata stay archived and avoid slowing NSIS with loose files.
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
@@ -2846,14 +2934,25 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
+      ...(platform === "win" ? yield* optionalWindowsMotionResources() : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+  if (platform === "win" && !mockUpdates && !isDesktopPreviewVersion(version)) {
+    const feed = yield* Config.String("MEWQ_DESKTOP_UPDATE_FEED").pipe(Config.option);
+    const url = Option.getOrUndefined(feed)?.trim();
+    if (url) {
+      const parsed = URL.parse(url);
+      if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password)
+        return yield* new InvalidWindowsUpdateFeedError();
+      buildConfig.publish = [{ provider: "generic", url: parsed.href }];
+    }
+  } else if (!isDesktopPreviewVersion(version)) {
+    const publishConfig =
+      platform === "win" ? undefined : yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {
@@ -3237,7 +3336,10 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
+const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (
+  root: string,
+  excludedDirectories?: ReadonlySet<string>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
@@ -3251,6 +3353,7 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
       const entryPath = path.join(directory, entry);
       const stat = yield* fs.stat(entryPath);
       if (stat.type === "Directory") {
+        if (excludedDirectories?.has(entryPath)) continue;
         pendingDirectories.push(entryPath);
       } else if (stat.type === "File") {
         count += 1;
@@ -3375,6 +3478,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly appExecutableName: string;
   readonly targetArch: typeof BuildArch.Type;
   readonly appVersion: string;
+  readonly expectMotionRuntime?: boolean;
   readonly expectWslRuntime?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
@@ -3568,7 +3672,31 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  const motionRuntimeDir = path.join(resourcesDir, WINDOWS_MOTION_RUNTIME_DIRECTORY);
+  if (input.expectMotionRuntime === true) {
+    const requiredRuntimeFiles = [
+      ...Object.values(WINDOWS_MOTION_RUNTIME_FILES),
+      "licenses/NOTICE.txt",
+    ];
+    const missingRuntimeFiles: string[] = [];
+    for (const file of requiredRuntimeFiles) {
+      if (!(yield* isFile(path.join(motionRuntimeDir, file)))) {
+        missingRuntimeFiles.push(`${WINDOWS_MOTION_RUNTIME_DIRECTORY}/${file}`);
+      }
+    }
+    if (missingRuntimeFiles.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "motion-runtime-missing",
+        packagedAppDir,
+        missingFiles: missingRuntimeFiles,
+      });
+    }
+  }
+
+  const fileCount = yield* countPayloadFiles(
+    packagedAppDir,
+    input.expectMotionRuntime === true ? new Set([motionRuntimeDir]) : undefined,
+  );
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
@@ -3733,7 +3861,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  const iconAssets = resolveDesktopBuildIconAssets(appVersion);
+  const iconAssets = resolveDesktopBuildIconAssets();
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -4146,11 +4274,16 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (options.platform === "win") {
+    const configuredMotionRuntime = yield* Config.String("MEWQ_MOTION_RUNTIME_DIR").pipe(
+      Config.option,
+    );
+    const expectMotionRuntime = Boolean(Option.getOrUndefined(configuredMotionRuntime)?.trim());
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
       targetArch: options.arch,
       appVersion,
+      expectMotionRuntime,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
