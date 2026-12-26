@@ -3693,10 +3693,11 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(
-    packagedAppDir,
-    input.expectMotionRuntime === true ? new Set([motionRuntimeDir]) : undefined,
-  );
+  const excludedPayloadDirs = new Set<string>([path.join(resourcesDir, "server-compile-cache")]);
+  if (input.expectMotionRuntime === true) {
+    excludedPayloadDirs.add(motionRuntimeDir);
+  }
+  const fileCount = yield* countPayloadFiles(packagedAppDir, excludedPayloadDirs);
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",

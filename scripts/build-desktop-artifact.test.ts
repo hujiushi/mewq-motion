@@ -1435,6 +1435,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             yield* fs.makeDirectory(path.dirname(extra), { recursive: true });
             yield* fs.writeFileString(extra, "export {};\n");
           }
+          const compileCacheDir = path.join(
+            fixture.packagedAppDir,
+            "resources",
+            "server-compile-cache",
+          );
+          yield* fs.makeDirectory(compileCacheDir, { recursive: true });
+          for (let index = 0; index < 36; index += 1) {
+            yield* fs.writeFileString(path.join(compileCacheDir, `chunk-${index}`), "v8-cache");
+          }
 
           const result = yield* validateWindowsPackagedPayload({
             stageDistDir: fixture.stageDistDir,
