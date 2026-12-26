@@ -1855,6 +1855,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.include(motion.filter, "font/**/*");
       assert.include(motion.filter, "fonts/**/*");
       assert.include(motion.filter, "licenses/**/*");
+      const nsis = config.nsis as Record<string, unknown>;
+      assert.strictEqual(nsis.oneClick, false);
+      assert.strictEqual(nsis.allowToChangeInstallationDirectory, true);
     }),
   );
 
