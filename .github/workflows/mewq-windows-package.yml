@@ -44,14 +44,27 @@ jobs:
         shell: pwsh
         run: git config --global core.longpaths true
 
+      # Avoid actions/checkout: its credential cleanup runs `git submodule foreach`
+      # even with submodules disabled, which fails on orphaned gitlinks under .repos/.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GITHUB_TOKEN"))
+          Write-Host "::add-mask::$basic"
+          git init .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c "http.extraHeader=AUTHORIZATION: basic $basic" fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Resolve build configuration
         id: config
